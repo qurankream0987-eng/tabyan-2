@@ -78,7 +78,7 @@ export default function Evaluate() {
               </button>
             ))}
           </div>
-          <p className="text-[10px] text-muted-foreground font-readex mt-1">التوصية لا تُرقّي الطالب — القرار النهائي ل</p>
+          <p className="text-[10px] text-muted-foreground font-readex mt-1">التوصية لا تُرقّي الطالب — القرار النهائي للمشرف</p>
         </div>
 
         <div>

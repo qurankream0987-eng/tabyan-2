@@ -125,7 +125,7 @@ export default function Notifications({ base, navPath }: { base: string; navPath
         >
           الإشعارات
           {(data?.unreadCount ?? 0) > 0 && (
-            <span className="text-xs font-readex font-extrabold bg-gold text-night rounded-full px-2.5 py-0.5" style={{ WebkitTextFillColor: "unset", color: "#2B0D12" }}>
+            <span className="text-xs font-readex font-extrabold bg-gold text-night rounded-full px-2.5 py-0.5" style={{ WebkitTextFillColor: "#2B0D12", color: "#2B0D12" }}>
               {data?.unreadCount}
             </span>
           )}

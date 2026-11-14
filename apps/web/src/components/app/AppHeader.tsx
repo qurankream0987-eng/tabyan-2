@@ -2,6 +2,7 @@ import { useNavigate } from "react-router";
 import { useEffect, useRef, useState } from "react";
 import { useDarkMode } from "@/lib/theme-preference";
 import { authStore } from "@/lib/auth";
+import { trpc } from "@/providers/trpc";
 import { InitialsAvatar } from "./CircularUserCard";
 import Icon from "./Icon";
 import StudentDrawer from "./StudentDrawer";
@@ -25,10 +26,12 @@ export function DarkModeToggle() {
 }
 
 export default function AppHeader({
-  title, showBell = true, onMenuClick, unread = 0, homeTo = "/",
+  title, showBell = true, onMenuClick, notificationsTo, accountTo,
   onLoginClick, loginDropdown, hideUserAction = false,
 }: {
-  title?: string; showBell?: boolean; onMenuClick?: () => void; unread?: number; homeTo?: string;
+  title?: string; showBell?: boolean; onMenuClick?: () => void; homeTo?: string;
+  /** Where the bell and the avatar lead; without them they are not shown as links. */
+  notificationsTo?: string; accountTo?: string;
   onLoginClick?: () => void;
   loginDropdown?: React.ReactNode;
   hideUserAction?: boolean;
@@ -38,6 +41,12 @@ export default function AppHeader({
   const [dropOpen, setDropOpen] = useState(false);
   const dropRef = useRef<HTMLDivElement>(null);
   const isGuest = !authStore.isLoggedIn;
+  // The bell's number is the reader's real unread count, kept fresh while the page is open.
+  const unreadQuery = trpc.notifications.unreadCount.useQuery(undefined, {
+    enabled: !isGuest && showBell && !!notificationsTo,
+    refetchInterval: 60_000,
+  });
+  const unread = unreadQuery.data?.count ?? 0;
 
   const handleMenu = () => {
     if (onMenuClick) onMenuClick();
@@ -91,9 +100,9 @@ export default function AppHeader({
           <DarkModeToggle />
 
           {/* Bell */}
-          {showBell && (
+          {showBell && notificationsTo && (
             <button
-              onClick={() => navigate(`${homeTo === "/" ? "" : homeTo}/notifications`.replace("//", "/"))}
+              onClick={() => navigate(notificationsTo)}
               aria-label="الإشعارات"
               className="relative w-11 h-11 rounded-xl glass flex items-center justify-center text-burgundy transition-[transform,background-color] duration-160 active:scale-[0.98]"
             >
@@ -138,7 +147,12 @@ export default function AppHeader({
                   )}
                 </>
               ) : (
-                <button className="rounded-full active:scale-[0.98] transition-transform" aria-label="حسابي">
+                <button
+                  className="rounded-full active:scale-[0.98] transition-transform"
+                  aria-label="حسابي"
+                  onClick={accountTo ? () => navigate(accountTo) : undefined}
+                  disabled={!accountTo}
+                >
                   {authStore.name ? (
                     <InitialsAvatar name={authStore.name} size={40} />
                   ) : (

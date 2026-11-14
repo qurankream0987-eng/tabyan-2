@@ -124,6 +124,7 @@ export default function App() {
       const path = window.location.pathname.replace(/\/+$/, "");
       if (
         path.endsWith("/student/mushaf-fahd") ||
+        path === "/mushaf" ||
         path.endsWith("/student/smart-mushaf") ||
         path.endsWith("/student/smart-mushaf-v3")
       ) return false;
@@ -157,6 +158,8 @@ export default function App() {
               <Route path="/privacy" element={<PrivacyPolicy />} />
               <Route path="/terms" element={<TermsOfService />} />
               <Route path="/support" element={<PublicSupportPage />} />
+              {/* The Mushaf is open to guests: reading needs no account. */}
+              <Route path="/mushaf" element={<main className="max-w-lg mx-auto px-4 pt-5 pb-16"><MushafFahd /></main>} />
               {/* Mock-driven UI prototype: development builds only. */}
               {import.meta.env.DEV && <Route path="/student/smart-mushaf" element={<SmartMushafPrototype />} />}
               <Route path="/student/smart-mushaf-v3" element={<SmartMushafV3 />} />

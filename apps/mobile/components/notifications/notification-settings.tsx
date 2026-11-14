@@ -66,7 +66,7 @@ export function NotificationSettingsScreen({ listPath }: { listPath: string }) {
   const update = trpc.notifications.updateSettings.useMutation();
   const clearRead = trpc.notifications.clearRead.useMutation();
   const [pendingKey, setPendingKey] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string; at?: "clear" } | null>(null);
   const settings = settingsQuery.data as Record<string, unknown> | undefined;
 
   const save = async (key: string, value: boolean | number | string) => {
@@ -89,9 +89,9 @@ export function NotificationSettingsScreen({ listPath }: { listPath: string }) {
     setFeedback(null);
     try {
       await clearRead.mutateAsync();
-      setFeedback({ tone: "success", text: "تم مسح الإشعارات المقروءة" });
+      setFeedback({ tone: "success", text: "تم مسح الإشعارات المقروءة", at: "clear" });
     } catch (cause) {
-      setFeedback({ tone: "error", text: userFacingErrorMessage(cause, "تعذر مسح الإشعارات المقروءة. حاول مرة أخرى.") });
+      setFeedback({ tone: "error", text: userFacingErrorMessage(cause, "تعذر مسح الإشعارات المقروءة. حاول مرة أخرى."), at: "clear" });
     }
   };
 
@@ -109,7 +109,7 @@ export function NotificationSettingsScreen({ listPath }: { listPath: string }) {
         <Pressable onPress={() => router.replace(listPath as never)} style={styles.backLink}>
           <Text style={[styles.backText, { color: colors.primary }]}>الإشعارات</Text>
         </Pressable>
-        {feedback ? <Text style={[styles.feedback, { color: feedback.tone === "success" ? colors.success : colors.danger }]}>{feedback.text}</Text> : null}
+        {feedback && !feedback.at ? <Text style={[styles.feedback, { color: feedback.tone === "success" ? colors.success : colors.danger }]}>{feedback.text}</Text> : null}
 
         <SectionTitle title="أنواع الإشعارات" />
         <Card>{TYPE_SETTINGS.map((item) => <SettingToggle key={item.key} item={item} value={Boolean(settings[item.key])} pending={pendingKey === item.key} onChange={(value) => void save(item.key, value)} />)}</Card>
@@ -155,6 +155,7 @@ export function NotificationSettingsScreen({ listPath }: { listPath: string }) {
         <Pressable disabled={clearRead.isPending} onPress={() => void clearReadNotifications()} style={[styles.clearButton, { borderColor: `${colors.danger}55`, backgroundColor: `${colors.danger}10`, opacity: clearRead.isPending ? 0.55 : 1 }]}>
           <Text style={[styles.clearText, { color: colors.danger }]}>{clearRead.isPending ? "جارٍ المسح…" : "مسح الإشعارات المقروءة"}</Text>
         </Pressable>
+        {feedback?.at === "clear" ? <Text style={[styles.feedback, { marginTop: 8, color: feedback.tone === "success" ? colors.success : colors.danger }]}>{feedback.text}</Text> : null}
       </Screen>
     </>
   );

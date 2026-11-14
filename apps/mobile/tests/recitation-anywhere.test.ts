@@ -28,6 +28,8 @@ describe("reciting from anywhere", () => {
     expect(locateRecitation(index, "أعوذ بالله من الشيطان الرجيم", false)).toBeNull();
     expect(locateRecitation(index, "أعوذ بالله من الشيطان الرجيم فقلت استغفروا ربكم إنه كان غفارا", false)).toMatchObject({ verseKey: "71:10", position: 1 });
     expect(locateRecitation(index, "بسم الله الرحمن الرحيم تبارك الذي بيده الملك", false)).toMatchObject({ verseKey: "67:1", position: 1 });
+    // The vocative written apart, as the recognizer does, is the mushaf's joined word.
+    expect(locateRecitation(index, "يا زكريا انا نبشرك بغلام", false)).toMatchObject({ verseKey: "19:7", position: 1 });
     // Talk is not a place.
     expect(locateRecitation(index, "طيب يلا نبدأ دلوقتي", false)).toBeNull();
   });
@@ -101,5 +103,26 @@ describe("reciting from anywhere", () => {
     anywhere.feed("الله لا اله الا هو الحي القيوم", "b", true);
     anywhere.feed("لا تاخذه سنة ولا نوم له ما في السماوات", "c", true);
     expect(located.map((l) => l.verseKey)).toEqual(["72:1", "2:255"]);
+  });
+
+  it("a reader stumbling or misheard in Maryam stays in Maryam", () => {
+    // Reported: reading Maryam 7, a few misheard words («إن يشاء يرحمكم») took the reader to Al-Isra 54.
+    const stumbles = [
+      ["يا زكريا انا", "ان يشاء", "يرحمكم"],
+      ["رحمة ربك", "ربكم اعلم بكم", "ان يشا"],
+      ["يكمل", "يحيي", "زكريا", "انا نبشرك بغلام اسمه يحيى"],
+    ];
+    for (const stumble of stumbles) {
+      const located: RecitationLocation[] = [];
+      const anywhere = new AnywhereRecitationMatcher(index, (location) => located.push(location));
+      anywhere.feed("كهيعص ذكر رحمت ربك عبده زكريا", "a", true);
+      const matcher = new NativeQuranLiveMatcher(corpus.filter((w) => w.surah === 19));
+      matcher.setStartPosition({ verseKey: located[0].verseKey, wordPosition: located[0].position });
+      anywhere.attach(matcher);
+      anywhere.feed("اذ نادى ربه نداء خفيا", "b", true);
+      anywhere.feed("يرثني ويرث من ال يعقوب واجعله رب رضيا", "c", true);
+      stumble.forEach((text, k) => anywhere.feed(text, `s${k}`, true));
+      expect(located.map((l) => l.surah)).toEqual([19]);
+    }
   });
 });

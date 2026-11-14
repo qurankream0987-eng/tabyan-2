@@ -281,7 +281,7 @@ export default function GuestHome() {
             </button>
           </div>
           <Link
-            to="/student/mushaf-fahd"
+            to="/mushaf"
             className="mt-3 inline-flex items-center justify-center gap-2 rounded-full border border-burgundy/25 bg-white/50 px-8 py-3 font-readex text-sm font-bold text-burgundy transition hover:-translate-y-0.5 hover:border-burgundy/50 hover:bg-white/80 dark:border-gold/35 dark:bg-night-surface/40 dark:text-gold dark:hover:border-gold/60 dark:hover:bg-night-surface/60"
           >
             <Icon name="quran" size={17} />

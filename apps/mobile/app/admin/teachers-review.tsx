@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { AdminFrame, ConfirmButton, KYC_CONFIRM, safeError, useCertificateOpener, useKycReview } from "../../components/admin/admin-common";
-import { AdminSheet, ListSkeleton } from "../../components/admin/admin-ui";
+import { AdminSheet, ChoiceChips, ListSkeleton } from "../../components/admin/admin-ui";
 import { Badge, Button, Card, EmptyState, ErrorState, Icon, PageHero, initials } from "../../components/ui";
 import { LibraryMediaPlayer } from "../../components/library/library-media-player";
 import { trpc } from "../../lib/trpc";
@@ -11,7 +11,10 @@ type Certificate = { id: string; filePath: string; title: string | null };
 type Applicant = {
   teacherId: string; name: string; phone?: string | null; videoUrl: string | null; hoursAgo: number;
   answers: { q: string; a: string }[] | null; bio: string | null; specialization: string | null; experienceYears: number | null; certificates: Certificate[];
+  reviewNotes: string | null; createdAt: Date | null;
 };
+
+const TABS = [{ value: "pending", label: "بانتظار المراجعة" }, { value: "rejected", label: "المرفوضة" }];
 
 /** Web AdminTeachersReview: the 24h review window turns red from the 20th hour. */
 const DEADLINE_WARNING_HOURS = 20;
@@ -26,7 +29,10 @@ function normalizeAnswers(value: unknown): Applicant["answers"] {
 //    بطاقة لكل متقدم → «تشغيل ومراجعة» يفتح الفيديو والشهادات والقرار → الإجابات العشر قابلة للطي داخل البطاقة
 export default function TeachersReview() {
   const { colors, isDark } = useTheme();
-  const q = trpc.admin.kycList.useQuery();
+  // Rejected applications stay reachable, with their video and answers, to reconsider.
+  const [tab, setTab] = useState<"pending" | "rejected">("pending");
+  const rejectedTab = tab === "rejected";
+  const q = trpc.admin.kycList.useQuery({ status: tab });
   const [selected, setSelected] = useState<Applicant | null>(null);
   const [notes, setNotes] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -38,17 +44,21 @@ export default function TeachersReview() {
     teacherId: String(r.teacherId), name: String(r.name ?? "معلم"), phone: r.phone ?? null, videoUrl: typeof r.videoUrl === "string" && r.videoUrl.trim() ? r.videoUrl : null,
     hoursAgo: Math.max(0, Math.round(Number(r.hoursAgo) || 0)), answers: normalizeAnswers(r.answers), bio: r.bio ?? null, specialization: r.specialization ?? null,
     experienceYears: r.experienceYears ?? null, certificates: Array.isArray(r.certificates) ? r.certificates : [],
+    reviewNotes: r.reviewNotes ?? null, createdAt: r.createdAt ? new Date(r.createdAt) : null,
   }));
   const review = (decision: "approve" | "reject" | "request_info") => { if (selected) void kyc.review(selected.teacherId, decision, notes); };
   const tint = isDark ? `${palette.gold}14` : `${palette.burgundy}0D`;
 
   return (
     <AdminFrame title="مراجعة المعلمين">
-      <PageHero icon="id-card" title="مراجعة المعلمين" subtitle={q.data ? (items.length ? `${items.length} طلب انضمام بانتظار قرارك` : "كل طلبات القبول مُراجعة") : undefined} />
+      <PageHero icon="id-card" title="مراجعة المعلمين" subtitle={q.data ? (rejectedTab ? `${items.length} طلب مرفوض` : items.length ? `${items.length} طلب انضمام بانتظار قرارك` : "كل طلبات القبول مُراجعة") : undefined} />
+      <ChoiceChips label="الطلبات" options={TABS} value={tab} onChange={(value) => { setTab(value as "pending" | "rejected"); setExpanded({}); }} />
       {q.isLoading ? <ListSkeleton rows={4} /> : q.error ? <ErrorState message={safeError(q.error, "تعذّر تحميل البيانات. تحقق من الاتصال وأعد المحاولة.")} onRetry={() => void q.refetch()} />
-        : !items.length ? <EmptyState title="لا طلبات معلقة" description="كل طلبات القبول مُراجعة" />
+        : !items.length ? (rejectedTab
+          ? <EmptyState title="لا طلبات مرفوضة" description="الطلبات التي تُرفض تظهر هنا بفيديوهاتها وإجاباتها" />
+          : <EmptyState title="لا طلبات معلقة" description="كل طلبات القبول مُراجعة" />)
         : items.map((it) => {
-          const late = it.hoursAgo >= DEADLINE_WARNING_HOURS;
+          const late = !rejectedTab && it.hoursAgo >= DEADLINE_WARNING_HOURS;
           const open = !!expanded[it.teacherId];
           return (
             <Card key={it.teacherId}>
@@ -57,17 +67,22 @@ export default function TeachersReview() {
                 <View style={styles.copy}>
                   <Text style={[styles.name, { color: colors.text }]} numberOfLines={2}>{it.name}</Text>
                   {it.phone ? <Text style={[styles.phone, { color: colors.muted }]}>{it.phone}</Text> : null}
-                  <View style={styles.timeRow}>
-                    <Icon name="timer" size={13} color={late ? colors.danger : colors.muted} />
-                    <Text style={[late ? styles.timeLate : styles.time, { color: late ? colors.danger : colors.muted }]}>منذ {it.hoursAgo} ساعة{late ? " — اقتربت مهلة 24س!" : ""}</Text>
-                  </View>
+                  {rejectedTab ? <>
+                    <Text style={[styles.time, { color: colors.muted }]}>قُدّم في {it.createdAt ? it.createdAt.toLocaleDateString("ar-SA-u-ca-gregory-nu-latn") : "—"} · <Text style={{ color: colors.danger }}>مرفوض</Text></Text>
+                    {it.reviewNotes ? <Text style={[styles.time, { color: colors.muted, textAlign: "right" }]}>سبب الرفض: {it.reviewNotes}</Text> : null}
+                  </> : (
+                    <View style={styles.timeRow}>
+                      <Icon name="timer" size={13} color={late ? colors.danger : colors.muted} />
+                      <Text style={[late ? styles.timeLate : styles.time, { color: late ? colors.danger : colors.muted }]}>منذ {it.hoursAgo} ساعة{late ? " — اقتربت مهلة 24س!" : ""}</Text>
+                    </View>
+                  )}
                 </View>
               </View>
               <View style={styles.meta}>
                 <Badge label={it.videoUrl ? "فيديو تعريفي مرفق" : "لا فيديو مرفق"} tone={it.videoUrl ? "gold" : "danger"} />
                 <Badge label={it.certificates.length ? `${it.certificates.length} شهادة` : "لا شهادات"} tone={it.certificates.length ? "info" : "muted"} />
               </View>
-              <Button label="تشغيل ومراجعة" icon="video" onPress={() => { setSelected(it); setNotes(""); }} />
+              <Button label={rejectedTab ? "تشغيل وإعادة النظر" : "تشغيل ومراجعة"} icon="video" onPress={() => { setSelected(it); setNotes(""); }} />
               {it.answers ? (
                 <View style={[styles.answersWrap, { borderTopColor: colors.border }]}>
                   <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setExpanded((c) => ({ ...c, [it.teacherId]: !open }))} style={styles.answersToggle}>
@@ -86,11 +101,11 @@ export default function TeachersReview() {
           );
         })}
 
-      <AdminSheet visible={!!selected} title={selected?.name ?? ""} subtitle="مراجعة طلب انضمام معلم" onClose={close} dirty={!!notes.trim()} busy={kyc.pending}
+      <AdminSheet visible={!!selected} title={selected?.name ?? ""} subtitle={rejectedTab ? "طلب مرفوض — يمكن اعتماده بعد إعادة النظر" : "مراجعة طلب انضمام معلم"} onClose={close} dirty={!!notes.trim()} busy={kyc.pending}
         footer={<View style={styles.footer}>
           <ConfirmButton primary label="اعتماد" icon="check" disabled={kyc.pending} loading={kyc.pending && kyc.decision === "approve"} title={KYC_CONFIRM.approve.title} itemName={selected?.name} impact={KYC_CONFIRM.approve.impact} confirmLabel={KYC_CONFIRM.approve.label} onConfirm={() => review("approve")} />
-          <ConfirmButton danger label="رفض" icon="x" disabled={kyc.pending} loading={kyc.pending && kyc.decision === "reject"} title={KYC_CONFIRM.reject.title} itemName={selected?.name} impact={KYC_CONFIRM.reject.impact} confirmLabel={KYC_CONFIRM.reject.label} onConfirm={() => review("reject")} />
-          <Button label="طلب معلومات" variant="secondary" icon="info" disabled={kyc.pending || !notes.trim()} loading={kyc.pending && kyc.decision === "request_info"} onPress={() => review("request_info")} />
+          {rejectedTab ? null : <ConfirmButton danger label="رفض" icon="x" disabled={kyc.pending} loading={kyc.pending && kyc.decision === "reject"} title={KYC_CONFIRM.reject.title} itemName={selected?.name} impact={KYC_CONFIRM.reject.impact} confirmLabel={KYC_CONFIRM.reject.label} onConfirm={() => review("reject")} />}
+          {rejectedTab ? null : <Button label="طلب معلومات" variant="secondary" icon="info" disabled={kyc.pending || !notes.trim()} loading={kyc.pending && kyc.decision === "request_info"} onPress={() => review("request_info")} />}
         </View>}>
         {selected ? <>
           {selected.specialization || selected.experienceYears != null || selected.bio ? (

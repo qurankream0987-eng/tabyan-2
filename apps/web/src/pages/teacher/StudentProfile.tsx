@@ -172,7 +172,7 @@ export default function StudentProfile() {
           </div>
           <div>
             <h2 className="font-amiri text-lg text-burgundy">انتقال المستوى</h2>
-            <p className="font-readex text-xs text-muted-foreground">طلب ترقية الطالب للمستوى التالي — يراجعه </p>
+            <p className="font-readex text-xs text-muted-foreground">طلب ترقية الطالب للمستوى التالي — يراجعه المشرف ويعتمده</p>
           </div>
         </div>
 

@@ -11,6 +11,7 @@ const MAP: Record<string, { label: string; cls: string }> = {
   rejected: { label: "مرفوض", cls: "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300" },
   assigned: { label: "مُسند", cls: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300" },
   answered: { label: "تم الرد", cls: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300" },
+  pending_review: { label: "بانتظار مراجعة المشرف", cls: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300" },
   published: { label: "منشور", cls: "bg-gold/20 text-gold-dark" },
   live: { label: "بث مباشر", cls: "bg-burgundy text-white animate-rec-pulse" },
 };

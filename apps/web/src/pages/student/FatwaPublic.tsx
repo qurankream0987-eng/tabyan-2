@@ -78,7 +78,7 @@ export default function FatwaPublic() {
               <p className="font-readex text-sm leading-relaxed whitespace-pre-line">{det.answerText}</p>
               {det.referenceText && <p className="font-readex text-[11px] text-muted-foreground mt-2 flex items-center gap-1"><Icon name="books" size={11} className="shrink-0" />{det.referenceText}</p>}
             </div>
-            <AudioPlayerBar src={det.audioUrl ?? undefined} duration={det.audioDurationSeconds ?? undefined} />
+            {det.audioUrl ? <AudioPlayerBar src={det.audioUrl} duration={det.audioDurationSeconds ?? undefined} /> : null}
           </div>
         ) : null}
       </Modal>

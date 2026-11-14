@@ -18,7 +18,9 @@ export default function AdminTeachersReview() {
   const { toast } = useToast();
   const utils = trpc.useUtils();
   const DEMO = authStore.isDemo;
-  const kycList = trpc.admin.kycList.useQuery(undefined, { enabled: !DEMO });
+  // الطلبات المرفوضة تبقى متاحة بفيديوهاتها وإجاباتها لإعادة النظر فيها.
+  const [tab, setTab] = useState<"pending" | "rejected">("pending");
+  const kycList = trpc.admin.kycList.useQuery({ status: tab }, { enabled: !DEMO });
   const [sel, setSel] = useState<{
     id: string;
     name: string;
@@ -41,7 +43,9 @@ export default function AdminTeachersReview() {
     specialization?: string | null;
     experienceYears?: number | null;
     certificates?: Certificate[];
-  }[] = DEMO ? DEMO_KYC : (kycList.data ?? []);
+    reviewNotes?: string | null;
+    createdAt?: string | Date | null;
+  }[] = DEMO ? (tab === "pending" ? DEMO_KYC : []) : (kycList.data ?? []);
   const loading = !DEMO && kycList.isLoading;
   const hasError = !DEMO && kycList.isError;
 
@@ -74,7 +78,10 @@ export default function AdminTeachersReview() {
     specialization: r.specialization ?? null,
     experienceYears: r.experienceYears ?? null,
     certificates: (r.certificates ?? []) as Certificate[],
+    reviewNotes: r.reviewNotes ?? null,
+    createdAt: r.createdAt ? new Date(r.createdAt) : null,
   }));
+  const rejectedTab = tab === "rejected";
 
   return (
     <div className="space-y-5 page-enter">
@@ -83,6 +90,15 @@ export default function AdminTeachersReview() {
         <Icon name="id-card" size={22} className="shrink-0" />
         مراجعة المعلمين
       </h1>
+
+      <div className="flex gap-2" role="tablist">
+        {([["pending", "بانتظار المراجعة"], ["rejected", "المرفوضة"]] as const).map(([key, label]) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+            className={`rounded-full px-4 py-2 font-readex text-xs font-bold transition ${tab === key ? "bg-burgundy text-white dark:bg-gold dark:text-burgundy-dark" : "bg-burgundy/5 dark:bg-white/5 text-foreground hover:bg-burgundy/10"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
 
       {/* حالة الخطأ */}
       {hasError && (
@@ -101,7 +117,9 @@ export default function AdminTeachersReview() {
             ))}
           </div>
         ) : !items.length ? (
-          <EmptyState title="لا طلبات معلقة" hint="كل طلبات القبول مُراجعة" />
+          rejectedTab
+            ? <EmptyState title="لا طلبات مرفوضة" hint="الطلبات التي تُرفض تظهر هنا بفيديوهاتها وإجاباتها" />
+            : <EmptyState title="لا طلبات معلقة" hint="كل طلبات القبول مُراجعة" />
         ) : (
           <div className="grid gap-3 lg:grid-cols-2">
             {items.map((it) => (
@@ -110,11 +128,18 @@ export default function AdminTeachersReview() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <p className="font-readex font-bold text-foreground">{it.name}</p>
-                    <div className={`text-[11px] font-readex inline-flex items-center gap-1 ${it.hoursAgo >= 20 ? "text-destructive font-bold" : "text-muted-foreground"}`}>
-                      <Icon name="timer" size={12} />
-                      منذ {it.hoursAgo} ساعة
-                      {it.hoursAgo >= 20 && <span className="font-bold"> — اقتربت مهلة 24س!</span>}
-                    </div>
+                    {rejectedTab ? (
+                      <div className="text-[11px] font-readex text-muted-foreground space-y-0.5">
+                        <p>قُدّم في {it.createdAt ? it.createdAt.toLocaleDateString("ar-SA-u-ca-gregory-nu-latn") : "—"} · <span className="text-destructive font-bold">مرفوض</span></p>
+                        {it.reviewNotes && <p>سبب الرفض: {it.reviewNotes}</p>}
+                      </div>
+                    ) : (
+                      <div className={`text-[11px] font-readex inline-flex items-center gap-1 ${it.hoursAgo >= 20 ? "text-destructive font-bold" : "text-muted-foreground"}`}>
+                        <Icon name="timer" size={12} />
+                        منذ {it.hoursAgo} ساعة
+                        {it.hoursAgo >= 20 && <span className="font-bold"> — اقتربت مهلة 24س!</span>}
+                      </div>
+                    )}
                   </div>
                   <PrimaryButton
                     className="text-xs px-3 py-2 shrink-0 inline-flex items-center gap-1.5"
@@ -124,7 +149,7 @@ export default function AdminTeachersReview() {
                     }}
                   >
                     <Icon name="video" size={13} />
-                    تشغيل ومراجعة
+                    {rejectedTab ? "تشغيل وإعادة النظر" : "تشغيل ومراجعة"}
                   </PrimaryButton>
                 </div>
 
@@ -151,10 +176,10 @@ export default function AdminTeachersReview() {
       )}
 
       {/* نافذة المراجعة */}
-      <AdminDrawer open={!!sel} onClose={() => { setSel(null); setNotes(""); }} size="lg" busy={kycReview.isPending} title={sel?.name ?? ""} subtitle="مراجعة طلب انضمام معلم"
+      <AdminDrawer open={!!sel} onClose={() => { setSel(null); setNotes(""); }} size="lg" busy={kycReview.isPending} title={sel?.name ?? ""} subtitle={rejectedTab ? "طلب مرفوض — يمكن اعتماده بعد إعادة النظر" : "مراجعة طلب انضمام معلم"}
         footer={<>
-          <AdminButton variant="secondary" icon="info" disabled={!notes.trim()} loading={kycReview.isPending && kycReview.variables?.decision === "request_info"} onClick={() => reviewKyc("request_info")}>طلب معلومات</AdminButton>
-          <AdminButton variant="danger" icon="x" loading={kycReview.isPending && kycReview.variables?.decision === "reject"} onClick={() => setConfirming("reject")}>رفض</AdminButton>
+          {!rejectedTab && <AdminButton variant="secondary" icon="info" disabled={!notes.trim()} loading={kycReview.isPending && kycReview.variables?.decision === "request_info"} onClick={() => reviewKyc("request_info")}>طلب معلومات</AdminButton>}
+          {!rejectedTab && <AdminButton variant="danger" icon="x" loading={kycReview.isPending && kycReview.variables?.decision === "reject"} onClick={() => setConfirming("reject")}>رفض</AdminButton>}
           <AdminButton icon="check" loading={kycReview.isPending && kycReview.variables?.decision === "approve"} onClick={() => setConfirming("approve")}>اعتماد</AdminButton>
         </>}>
         {sel && (

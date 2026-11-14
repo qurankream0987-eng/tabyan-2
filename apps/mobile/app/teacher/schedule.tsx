@@ -50,13 +50,13 @@ export default function Schedule() {
       </View>
       {changeRequests.length > 0 ? (
         <Card>
-          <Text style={[styles.sectionTitle, { color: colors.primary }]}>طلبات تغيير الموعد</Text>
+          <Text style={[styles.sectionTitle, { color: colors.primary }]}>طلبات تغيير الموعد والإلغاء</Text>
           {actionError ? <Text style={[styles.error, { color: colors.danger }]}>{actionError}</Text> : null}
           {changeRequests.map((request: any) => (
             <View key={request.id} style={[styles.request, { backgroundColor: `${colors.primary}08` }]}>
               <Text style={[styles.title, { color: colors.text }]}>{request.studentName}</Text>
-              <Text style={[styles.meta, { color: colors.muted }]}>يطلب موعداً جديداً: {formatDateTime(request.requestedNewTime)}</Text>
-              {request.reason ? <Text style={[styles.meta, { color: colors.muted }]}>السبب: {request.reason}</Text> : null}
+              <Text style={[styles.meta, { color: colors.muted }]}>{request.requestedNewTime ? `يطلب موعداً جديداً: ${formatDateTime(request.requestedNewTime)}` : "يطلب إلغاء هذا الحجز"}</Text>
+              {request.reason && request.reason !== "cancel" && request.reason !== "change" ? <Text style={[styles.meta, { color: colors.muted }]}>السبب: {request.reason}</Text> : null}
               <View style={styles.requestActions}>
                 <Button label={respond.isPending ? "جارٍ التحديث…" : "قبول"} variant="primary" loading={respond.isPending} onPress={() => respond.mutate({ id: request.id, approve: true })} disabled={respond.isPending} />
                 <Button label={respond.isPending ? "جارٍ التحديث…" : "اعتذار"} variant="secondary" loading={respond.isPending} onPress={() => respond.mutate({ id: request.id, approve: false })} disabled={respond.isPending} />

@@ -183,7 +183,9 @@ export const teacherRouter = createRouter({
 
       await db.insert(notifications).values({
         id: crypto.randomUUID(), userId: r.studentId,
-        title: input.approve ? "تم قبول تغيير الموعد ✅" : "تم رفض تغيير الموعد",
+        title: r.requestedNewTime
+          ? (input.approve ? "تم قبول تغيير الموعد ✅" : "تم رفض تغيير الموعد")
+          : (input.approve ? "تم إلغاء الحجز بموافقة المعلم ✅" : "اعتذر المعلم عن إلغاء الحجز، وما زال موعدك قائماً"),
         body: input.approve && changePayload?.date
           ? `موعدك الجديد: ${changePayload.date} الساعة ${changePayload.time}`
           : undefined,
@@ -272,6 +274,13 @@ export const teacherRouter = createRouter({
     .mutation(async ({ ctx, input }) => {
       const [s] = await db.select().from(sessions).where(eq(sessions.id, input.sessionId)).limit(1);
       if (!s || s.teacherId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+      // Only a session that took place is evaluated: not a cancelled one, a no-show, or one still ahead.
+      if (s.status === "cancelled" || s.status === "no_show") {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يمكن تقييم حلقة أُلغيت أو لم يحضرها الطالب" });
+      }
+      if (s.scheduledAt && new Date(s.scheduledAt).getTime() > Date.now()) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يمكن تقييم الحلقة قبل موعدها" });
+      }
       const total = input.hifzScore + input.revisionScore + input.tajweedScore + input.commitmentScore;
       const [existing] = await db.select().from(evaluations).where(eq(evaluations.sessionId, input.sessionId)).limit(1);
       if (existing) {

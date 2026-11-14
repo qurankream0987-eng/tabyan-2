@@ -31,7 +31,7 @@ export default function TeacherShell() {
   }
   return (
     <AuthGate role="teacher"><div className="min-h-screen relative">
-      <AppHeader title="لوحة المعلم" homeTo="/teacher" unread={3} onMenuClick={() => setOpen(true)} />
+      <AppHeader title="لوحة المعلم" homeTo="/teacher" notificationsTo="/teacher/notifications" accountTo="/teacher/settings" onMenuClick={() => setOpen(true)} />
       <RoleSidebar open={open} onClose={() => setOpen(false)} items={ITEMS} title="لوحة المعلم" />
       <NotificationBanner listPath="/teacher/notifications" />
       <main className="max-w-5xl mx-auto px-4 py-8">

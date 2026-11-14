@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { trpc } from "@/providers/trpc";
 import GlassCard from "@/components/GlassCard";
 import { AdminErrorState } from "@/components/admin/AdminUi";
@@ -88,8 +89,8 @@ export default function AdminAnalytics() {
               <div key={h} className="text-center text-[10px] font-readex text-muted-foreground" dir="ltr">{h + 8}:00</div>
             ))}
             {WD.map((day, di) => (
-              <>
-                <div key={day} className="text-[11px] font-readex font-bold flex items-center">{day}</div>
+              <Fragment key={day}>
+                <div className="text-[11px] font-readex font-bold flex items-center">{day}</div>
                 {Array.from({ length: 12 }, (_, h) => {
                   const c = heat.get(`${di + 1}-${h + 8}`) ?? 0;
                   return (
@@ -100,7 +101,7 @@ export default function AdminAnalytics() {
                     </div>
                   );
                 })}
-              </>
+              </Fragment>
             ))}
           </div>
         </div>

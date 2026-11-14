@@ -2,7 +2,7 @@ import GlassCard from "./GlassCard";
 import type { ReactNode } from "react";
 
 export function InitialsAvatar({ name, size = 56 }: { name: string; size?: number }) {
-  const initials = name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("");
+  const initials = name.trim().split(/\s+/).slice(0, 2).map((w) => w.replace(/^ال(?=\S{2})/, "")[0]).join("");
   return (
     <div className="rounded-full gold-ring bg-gradient-to-br from-burgundy to-burgundy-light text-white flex items-center justify-center font-amiri shrink-0"
       style={{ width: size, height: size, fontSize: size * 0.36 }}>

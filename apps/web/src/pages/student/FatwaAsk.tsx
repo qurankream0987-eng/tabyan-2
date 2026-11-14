@@ -114,7 +114,7 @@ export default function FatwaAsk() {
                 <p className="font-readex text-sm leading-relaxed whitespace-pre-line">{d.answer.answerText}</p>
                 {d.answer.referenceText && <p className="font-readex text-[11px] text-muted-foreground mt-2 flex items-center gap-1"><Icon name="books" size={11} className="shrink-0" />المرجع: {d.answer.referenceText}</p>}
               </div>
-              <AudioPlayerBar src={d.answer.audioUrl ?? undefined} duration={d.answer.audioDurationSeconds ?? undefined} />
+              {d.answer.audioUrl ? <AudioPlayerBar src={d.answer.audioUrl} duration={d.answer.audioDurationSeconds ?? undefined} /> : null}
               <div className="border-t border-border pt-3">
                 <div className="font-readex text-sm font-bold mb-2">قيّم الإجابة:</div>
                 <div className="flex gap-1 justify-center">

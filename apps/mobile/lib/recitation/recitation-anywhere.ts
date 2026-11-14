@@ -61,14 +61,53 @@ export function locateRecitation(index: QuranSearchIndex, heard: string, open: b
   return search?.kind === "found" ? search.location : null;
 }
 
+/** Words in a row needed to move a reader who is already placed: a few misheard words fit many places. */
+const MOVE_WORDS = 6;
+const MOVE_SCORE = 0.85;
+
+/** Ayahs around the reader's place where words heard are a stumble or a repeat, not a move. */
+const NEAR_AYAHS = 5;
+
+/**
+ * Where a reader placed at `here` has moved to, from the words heard since the matcher lost them,
+ * or null to stay. A reader stumbling, repeating or misheard is still here: the words must be a
+ * long run read elsewhere, and not also read, about as well, near where they are reading.
+ */
+export function findRelocation(index: QuranSearchIndex, heard: string, here: { surah: number; ayah: number }): RecitationLocation | null {
+  const tokens = withoutOpenings(heardTokens(heard));
+  if (tokens.length < MOVE_WORDS) return null;
+  const query = tokens.slice(-MAX_WORDS).join(" ");
+  const results = searchQuran(index, query, { limit: 40, minScore: 0.4 });
+  const [best, next] = results;
+  if (!best || best.score < MOVE_SCORE) return null;
+  if (next && next.score > best.score - LEAD) return null;
+  const near = (key: string) => {
+    const [s, a] = key.split(":").map(Number);
+    return s === here.surah && Math.abs(a - here.ayah) <= NEAR_AYAHS;
+  };
+  if (near(best.verseKey)) return null;
+  const nearby = results.find((result) => near(result.verseKey));
+  if (nearby && nearby.score > best.score - 0.25) return null;
+  return place(best);
+}
+
 function place(result: { verseKey: string; startPosition: number; page: number }): RecitationLocation {
   const [surah, ayah] = result.verseKey.split(":").map(Number);
   return { verseKey: result.verseKey, surah, ayah, position: result.startPosition, page: result.page };
 }
 
-/** Heard words without the recognizer's stray letters («أ», «ا», a lone «ال») from breath and noise. */
+/**
+ * Heard words without the recognizer's stray letters («أ», «ا», a lone «ال») from breath and noise.
+ * The recognizer writes the vocative apart («يا زكريا», «يا أيها»); the mushaf joins it («يازكريا»).
+ */
 function heardTokens(text: string) {
-  return queryTokens(text).filter((token) => token.length >= 2 && token !== "ال");
+  const tokens = queryTokens(text).filter((token) => token.length >= 2 && token !== "ال");
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i] === "يا" && i + 1 < tokens.length) out.push(`يا${tokens[(i += 1)]}`);
+    else out.push(tokens[i]);
+  }
+  return out;
 }
 
 /** The words heard, cleaned of stray letters, as shown while the place is looked for. */
@@ -121,6 +160,8 @@ export class AnywhereRecitationMatcher {
   private recent: string[] = [];
   private lost = 0;
   private relocations = 0;
+  /** The place last found. */
+  private place = { surah: 0, ayah: 0 };
   private lastResult: NativeRecitationMatch = emptyMatch();
   /** The words last searched while still being said: the same words are not searched again. */
   private lastQuick = "";
@@ -172,7 +213,7 @@ export class AnywhereRecitationMatcher {
         this.lost += 1;
         this.recent = [...this.recent, text].slice(-3);
         if (this.lost >= LOST_FINALS) {
-          const location = locateRecitation(this.index, this.recent.join(" "), false);
+          const location = findRelocation(this.index, this.recent.join(" "), this.readerPlace());
           if (location) {
             this.relocations += 1;
             this.buffer = this.recent.map((phrase, k): FeedArgs => [phrase, `moved-${this.relocations}-${k}`, true]);
@@ -219,6 +260,12 @@ export class AnywhereRecitationMatcher {
     return this.lastResult;
   }
 
+  /** Where the reader is: the word being read, else the place last found. */
+  private readerPlace() {
+    const reading = this.lastResult.reading;
+    return reading ? { surah: reading.surah, ayah: reading.ayah } : this.place;
+  }
+
   private cancelQuick() {
     if (this.quickTimer) clearTimeout(this.quickTimer);
     this.quickTimer = null;
@@ -226,6 +273,7 @@ export class AnywhereRecitationMatcher {
 
   private found(location: RecitationLocation) {
     this.cancelQuick();
+    this.place = { surah: location.surah, ayah: location.ayah };
     this.matcher = null;
     // Nothing of the old place is shown while the new one is prepared.
     this.lastResult = emptyMatch();

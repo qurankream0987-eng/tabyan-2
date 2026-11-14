@@ -72,7 +72,7 @@ export default function TeacherBroadcast() {
 
   const selectedLabel =
     scheduleId == null
-      ? `جميع طلابي (${audiences?.allCount ?? 0} طالب)`
+      ? `طلاب حلقاتي القائمة (${audiences?.allCount ?? 0} طالب)`
       : (() => {
           const s = audiences?.schedules.find((x) => x.id === scheduleId);
           return s ? `${s.typeLabel} (${s.studentCount} طالب)` : "حلقة محددة";
@@ -119,7 +119,7 @@ export default function TeacherBroadcast() {
                   <div className={`w-4 h-4 rounded-full border-2 shrink-0 ${scheduleId == null ? "border-burgundy dark:border-gold bg-burgundy dark:bg-gold" : "border-muted-foreground/40"}`} />
                   <div className="flex-1 min-w-0">
                     <div className="font-readex text-sm font-bold text-foreground">
-                      جميع طلابي ({audiences?.allCount ?? 0} طالب)
+                      طلاب حلقاتي القائمة ({audiences?.allCount ?? 0} طالب)
                     </div>
                   </div>
                   <Icon name="users" size={18} className="text-gold shrink-0" />

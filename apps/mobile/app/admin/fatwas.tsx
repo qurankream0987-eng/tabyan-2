@@ -148,7 +148,12 @@ export default function Fatwas() {
         <FormError message={formError} />
         {active?.mode === "assign" ? <>
           <AdminSelect label="المفتي" value={mufti} searchable placeholder="اختر المفتي"
-            options={(people.data ?? []).map((m: any) => ({ value: String(m.teacherId), label: `${m.fullName} · معلق ${m.pending}/${m.maxPending}` }))} onChange={(value) => { setMufti(value); setFormError(null); }} />
+            options={(people.data ?? [])
+              // A question goes only to a mufti assigned to its category; the others would be refused.
+              .filter((m: any) => (m.categories ?? []).some((c: any) => c.categoryLabel === active.row.categoryLabel))
+              .map((m: any) => ({ value: String(m.teacherId), label: `${m.fullName} · معلق ${m.pending}/${m.maxPending}` }))} onChange={(value) => { setMufti(value); setFormError(null); }} />
+          {!(people.data ?? []).some((m: any) => (m.categories ?? []).some((c: any) => c.categoryLabel === active.row.categoryLabel))
+            ? <FormError message={`لا يوجد مفتٍ معيّن لتصنيف «${active.row.categoryLabel ?? ""}». عيّن مفتياً لهذا التصنيف من صفحة المفتين أولاً.`} /> : null}
           <SwitchRow label="وسم كعاجل" helper="يظهر أولاً لدى المفتي" value={urgent} onChange={setUrgent} />
           <FormInput label="ملاحظة للمفتي" helper="اختياري" multiline value={note} onChangeText={setNote} />
         </> : null}

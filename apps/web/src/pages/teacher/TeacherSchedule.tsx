@@ -22,7 +22,7 @@ export default function TeacherSchedule() {
   const data = DEMO ? demoSchedule(range) : q.data;
   const isLoading = !DEMO && q.isLoading;
   const respond = trpc.teacher.respondChangeRequest.useMutation({
-    onSuccess: (_, v) => { toast(v.approve ? "قبلت الموعد الجديد" : "اعتذرت عن الموعد الجديد", "success"); utils.teacher.schedule.invalidate(); },
+    onSuccess: (_, v) => { toast(v.approve ? "تم قبول الطلب وإبلاغ الطالب" : "تم الاعتذار عن الطلب وإبلاغ الطالب", "success"); utils.teacher.schedule.invalidate(); },
     onError: (e) => toast(e.message, "error"),
   });
   const onRespond = (id: string, approve: boolean) => {
@@ -39,7 +39,7 @@ export default function TeacherSchedule() {
         <h1
           className="hero-greeting font-amiri text-2xl font-bold"
         >جدولي</h1>
-        <p className="font-readex text-xs text-muted-foreground">الجداول يُنشئها  — يمكنك الرد على طلبات تغيير المواعيد</p>
+        <p className="font-readex text-xs text-muted-foreground">الجداول يُنشئها المشرف — يمكنك الرد على طلبات تغيير المواعيد والإلغاء</p>
       </div>
 
       <div className="flex gap-2">
@@ -55,14 +55,14 @@ export default function TeacherSchedule() {
         <GlassCard className="teacher-schedule-card p-4">
           <h2 className="font-amiri text-lg font-bold text-burgundy mb-3 flex items-center gap-2">
             <Icon name="refresh" size={18} />
-            طلبات تغيير الموعد
+            طلبات تغيير الموعد والإلغاء
           </h2>
           <div className="space-y-2">
             {data!.changeRequests.map((r) => (
               <div key={r.id} className="teacher-schedule-card rounded-2xl bg-gold/10 dark:bg-gold/8 p-3">
                 <div className="font-readex text-sm font-bold">{r.studentName}</div>
-                <div className="text-xs text-muted-foreground font-readex">يطلب موعداً جديداً: {fmtDateTime(r.requestedNewTime)}</div>
-                {r.reason && <div className="text-xs text-muted-foreground font-readex">السبب: {r.reason}</div>}
+                <div className="text-xs text-muted-foreground font-readex">{r.requestedNewTime ? `يطلب موعداً جديداً: ${fmtDateTime(r.requestedNewTime)}` : "يطلب إلغاء هذا الحجز"}</div>
+                {r.reason && r.reason !== "cancel" && r.reason !== "change" && <div className="text-xs text-muted-foreground font-readex">السبب: {r.reason}</div>}
                 <div className="flex gap-2 mt-2">
                   <button onClick={() => onRespond(r.id, true)} className="flex-1 py-2 rounded-xl bg-green-600 text-white text-xs font-readex font-bold inline-flex items-center justify-center gap-1.5 transition hover:bg-green-700 btn-press">
                     <Icon name="check" size={14} />

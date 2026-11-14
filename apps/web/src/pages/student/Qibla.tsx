@@ -43,6 +43,7 @@ export default function Qibla() {
   const [locState, setLocState] = useState<LocState>("idle");
   const [sensorActive, setSensorActive] = useState(false);
   const [needsPermission, setNeedsPermission] = useState(false);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
   const [calibrate, setCalibrate] = useState(false);
   const [, forceLayout] = useState(0);
   const listenersRef = useRef<(() => void) | null>(null);
@@ -82,16 +83,24 @@ export default function Qibla() {
   }, [handleOrientation]);
 
   const enableCompass = useCallback(async () => {
-    if (typeof DeviceOrientationEvent === "undefined") return;
+    if (typeof DeviceOrientationEvent === "undefined") {
+      setPermissionError("هذا الجهاز لا يوفّر بوصلة. استخدم السهم الثابت أدناه.");
+      return;
+    }
     const Ctor = DeviceOrientationEvent as OrientationCtor;
     if (typeof Ctor.requestPermission === "function") {
       try {
         const res = await Ctor.requestPermission();
-        if (res !== "granted") return;
+        if (res !== "granted") {
+          setPermissionError("لم يُسمح بالوصول إلى مستشعر الاتجاه. اسمح به من إعدادات المتصفح، أو استخدم السهم الثابت أدناه.");
+          return;
+        }
       } catch {
+        setPermissionError("لم يُسمح بالوصول إلى مستشعر الاتجاه. اسمح به من إعدادات المتصفح، أو استخدم السهم الثابت أدناه.");
         return;
       }
     }
+    setPermissionError(null);
     setNeedsPermission(false);
     attachSensors();
   }, [attachSensors]);
@@ -180,6 +189,7 @@ export default function Qibla() {
               <Icon name="refresh" size={15} />
               تفعيل البوصلة
             </button>
+            {permissionError ? <p role="alert" className="font-readex text-xs text-destructive">{permissionError}</p> : null}
           </div>
         )}
 

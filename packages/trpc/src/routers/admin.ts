@@ -56,7 +56,14 @@ async function notify(userId: string, title: string, body?: string, type: string
   await db.insert(notifications).values({ id: crypto.randomUUID(), userId, title, body, type: type as never });
 }
 
-const hoursSince = (d: Date | null) => (d ? Math.floor((Date.now() - new Date(d).getTime()) / 3600000) : 0);
+// Never negative: a clock or time-zone skew between the app and the database must not show «منذ -2 س».
+/** A book's file, cover or audio: an uploaded file's path, or a web link. Plain text would load nothing. */
+const mediaLinkSchema = z.string().trim().max(500).refine(
+  (value) => value === "" || value.startsWith("/objects/") || /^https?:\/\/[^\s]+$/i.test(value),
+  "أدخل رابطاً يبدأ بـ https:// أو ارفع الملف",
+);
+
+const hoursSince = (d: Date | null) => (d ? Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 3600000)) : 0);
 
 const accountFullNameSchema = z.string()
   .transform(normalizePersonName)
@@ -849,14 +856,19 @@ export const adminRouter = createRouter({
     }),
 
   // ---------- Teachers KYC ----------
-  kycList: adminProcedure.query(async () => {
+  // Pending applications by default; rejected ones stay reachable (their video and answers) to reconsider.
+  kycList: adminProcedure
+    .input(z.object({ status: z.enum(["pending", "rejected"]).default("pending") }).optional())
+    .query(async ({ input }) => {
+    const status = input?.status ?? "pending";
     const rows = await db.select({
       teacherId: teachers.userId, name: users.fullName, videoUrl: teachers.kycVideoUrl,
       answers: teachers.kycAnswers, createdAt: teachers.createdAt,
       kycStatus: teachers.kycStatus, reviewNotes: teachers.kycReviewNotes,
       bio: teachers.bio, specialization: teachers.specialization, experienceYears: teachers.experienceYears,
     }).from(teachers).innerJoin(users, eq(teachers.userId, users.id))
-      .where(and(eq(teachers.kycStatus, "pending"), sql`${teachers.kycVideoUrl} IS NOT NULL`));
+      .where(and(eq(teachers.kycStatus, status), sql`${teachers.kycVideoUrl} IS NOT NULL`))
+      .orderBy(desc(teachers.createdAt));
     const certs = rows.length
       ? await db.select().from(schema.teacherCertificates)
         .where(inArray(schema.teacherCertificates.teacherId, rows.map((r) => r.teacherId)))
@@ -1120,10 +1132,10 @@ export const adminRouter = createRouter({
       contentType: z.enum(["pdf", "text", "audio", "video", "link"]),
       sourceType: z.enum(["uploaded", "external"]).default("external"),
       fileObjectKey: z.string().max(500).optional(),
-      fileUrl: z.string().max(500).optional(), externalUrl: z.string().max(500).optional(),
+      fileUrl: mediaLinkSchema.optional(), externalUrl: mediaLinkSchema.optional(),
       textContent: z.string().optional(), levelIds: z.array(z.number()).optional(),
-      coverUrl: z.string().max(500).optional(), description: z.string().optional(),
-      audioUrl: z.string().max(500).optional(),
+      coverUrl: mediaLinkSchema.optional(), description: z.string().optional(),
+      audioUrl: mediaLinkSchema.optional(),
       status: z.enum(["published", "hidden", "archived"]).default("published"),
     }))
     .mutation(async ({ ctx, input }) => {
@@ -1164,10 +1176,10 @@ export const adminRouter = createRouter({
       contentType: z.enum(["pdf", "text", "audio", "video", "link"]).optional(),
       sourceType: z.enum(["uploaded", "external"]).optional(),
       fileObjectKey: z.string().max(500).nullable().optional(),
-      fileUrl: z.string().max(500).nullable().optional(), externalUrl: z.string().max(500).nullable().optional(),
+      fileUrl: mediaLinkSchema.nullable().optional(), externalUrl: mediaLinkSchema.nullable().optional(),
       textContent: z.string().nullable().optional(),
-      coverUrl: z.string().max(500).nullable().optional(), description: z.string().nullable().optional(),
-      audioUrl: z.string().max(500).nullable().optional(),
+      coverUrl: mediaLinkSchema.nullable().optional(), description: z.string().nullable().optional(),
+      audioUrl: mediaLinkSchema.nullable().optional(),
       status: z.enum(["published", "hidden", "archived"]).optional(), levelIds: z.array(z.number()).optional(),
     }))
     .mutation(async ({ ctx, input }) => {

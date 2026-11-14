@@ -3,6 +3,7 @@
  */
 import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
+import { SURAHS } from "@/lib/quran-data";
 import GlassCard from "@/components/GlassCard";
 import EmptyState from "@/components/EmptyState";
 import Icon from "@/components/Icon";
@@ -19,13 +20,23 @@ const STATUS_LABEL: Record<string, string> = {
   paused: "موقوفة",
   listening: "نشطة",
   failed: "فشلت",
+  cancelled: "أُلغيت",
 };
 const STATUS_COLOR: Record<string, string> = {
   completed: "text-green-600 dark:text-green-400 bg-green-500/10",
   paused: "text-gold-dark dark:text-gold bg-gold/15",
   listening: "text-burgundy bg-burgundy/10",
   failed: "text-destructive bg-destructive/10",
+  cancelled: "text-muted-foreground bg-muted",
 };
+
+/** A session's surah: stored for a range, otherwise read from where a general session started. */
+function sessionTitle(row: { surahName?: string | null; surahId?: number | null; startVerseKey?: string | null }) {
+  if (row.surahName) return row.surahName;
+  const surah = row.surahId ?? Number(row.startVerseKey?.split(":")[0]);
+  const name = Number.isInteger(surah) ? SURAHS[surah - 1]?.name : undefined;
+  return name ? `سورة ${name}` : "جلسة تسميع";
+}
 
 export default function RecitationHistory() {
   const q = trpc.recitation.myHistory.useQuery({ limit: 50 });
@@ -112,7 +123,7 @@ export default function RecitationHistory() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-start justify-between gap-2">
                       <div className="font-amiri text-lg text-burgundy font-bold leading-tight truncate">
-                        {row.surahName ?? `سورة #${row.surahId}`}
+                        {sessionTitle(row)}
                       </div>
                       <span className={`font-readex text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${statusColor}`}>
                         {statusLabel}

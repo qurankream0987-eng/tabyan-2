@@ -23,7 +23,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 
 /** First letter of the first two words, like the web InitialsAvatar. */
 export function initials(name: string | null | undefined) {
-  const letters = (name ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("");
+  const letters = (name ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word.replace(/^ال(?=\S{2})/, "")[0]).join("");
   return letters || "ت";
 }
 

@@ -113,7 +113,7 @@ export default function Schedule() {
               <Icon name="shield" size={20} color={`${colors.primary}80`} />
               <View style={styles.instructionsBody}>
                 <Text style={[styles.instructionsTitle, { color: colors.text }]}>تعليمات المواعيد الثابتة</Text>
-                {["المواعيد أعلاه ثابتة وتتكرر أسبوعياً حتى انتهائك من المستوى.", "يُسمح بتغيير الموعد مرة واحدة شهرياً وفق الأوقات المتاحة للمعلم.", "إلغاء الموعد نهائياً يتطلب مراجعة من الإدارة لتأكيد الإلغاء."].map((line) => (
+                {["المواعيد أعلاه ثابتة وتتكرر أسبوعياً حتى انتهائك من المستوى.", "يُسمح بتغيير الموعد مرة واحدة شهرياً وفق الأوقات المتاحة للمعلم.", "إلغاء الموعد نهائياً يُرسل طلباً إلى معلمك، ويُلغى الموعد بعد موافقته."].map((line) => (
                   <Text key={line} style={[styles.instructionsText, { color: colors.muted }]}>• {line}</Text>
                 ))}
               </View>

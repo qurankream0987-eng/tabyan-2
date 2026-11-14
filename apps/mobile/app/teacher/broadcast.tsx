@@ -36,7 +36,7 @@ export default function Broadcast() {
   const audiences = audiencesQ.data as { allCount?: number; schedules?: Audience[] } | undefined;
   const schedules = audiences?.schedules ?? [];
   const selected = scheduleId ? schedules.find((item) => item.id === scheduleId) : undefined;
-  const selectedLabel = selected ? `${selected.typeLabel} (${selected.studentCount} طالب)` : `جميع طلابي (${audiences?.allCount ?? 0} طالب)`;
+  const selectedLabel = selected ? `${selected.typeLabel} (${selected.studentCount} طالب)` : `طلاب حلقاتي القائمة (${audiences?.allCount ?? 0} طالب)`;
   const canSend = title.trim().length >= 3 && body.trim().length > 0 && title.length <= TITLE_MAX && body.length <= BODY_MAX;
 
   const review = () => {
@@ -61,7 +61,7 @@ export default function Broadcast() {
       <PageHero icon="bell" title="الإشعارات الجماعية" subtitle="أرسل إشعاراً لطلابك المسجلين في حلقاتك" />
       {audiencesQ.isLoading ? <LoadingState /> : <Card>
         <Text style={[styles.label, { color: colors.primary }]}>المستهدفون</Text>
-        {audienceRow("all", scheduleId === null, false, () => setScheduleId(null), `جميع طلابي (${audiences?.allCount ?? 0} طالب)`)}
+        {audienceRow("all", scheduleId === null, false, () => setScheduleId(null), `طلاب حلقاتي القائمة (${audiences?.allCount ?? 0} طالب)`)}
         {schedules.map((schedule) => {
           const days = fmtDays(schedule.availableDays);
           const times = asStrArr(schedule.availableTimes).join("، ");

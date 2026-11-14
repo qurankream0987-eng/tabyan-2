@@ -44,6 +44,8 @@ export default function AdminFatwas() {
   const data: Q[] | undefined = DEMO ? (DEMO_FATWA_INBOX[tab] as Q[]) : (q.data as Q[] | undefined);
   const isLoading = !DEMO && q.isLoading;
   const muftisData = DEMO ? DEMO_MUFTIS : (muftis.data ?? []);
+  // A question goes only to a mufti assigned to its category; the others would be refused.
+  const muftisFor = (question: Q | null) => muftisData.filter((m) => !question || m.categories.some((c) => c.categoryLabel === question.categoryLabel));
 
   const [assignTo, setAssignTo] = useState<Q | null>(null);
   const [muftiId, setMuftiId] = useState("");
@@ -148,7 +150,8 @@ export default function AdminFatwas() {
             <FormErrorBanner message={formError} />
             <p className="rounded-xl bg-burgundy/5 p-3 font-readex text-sm dark:bg-white/5">{assignTo.questionText}</p>
             <SelectField label="المفتي" required helper="الإسناد يتطلب مفتياً معيّناً لتصنيف السؤال" value={muftiId} onChange={(e) => { setMuftiId(e.target.value); setFormError(null); }}
-              options={[["", "اختر مفتياً…"], ...muftisData.map((m) => [String(m.teacherId), `${m.fullName} — معلق: ${m.pending}/${m.maxPending} · تقييم ${m.avgStars}`] as const)]} />
+              options={[["", muftisFor(assignTo).length ? "اختر مفتياً…" : "لا يوجد مفتٍ معيّن لهذا التصنيف"], ...muftisFor(assignTo).map((m) => [String(m.teacherId), `${m.fullName} — معلق: ${m.pending}/${m.maxPending} · تقييم ${m.avgStars}`] as const)]} />
+            {!muftisFor(assignTo).length ? <p className="font-readex text-xs text-destructive">عيّن مفتياً لتصنيف «{assignTo.categoryLabel}» من صفحة المفتين أولاً، ثم أسند السؤال.</p> : null}
             <TextField label="ملاحظة للمفتي" helper="اختياري" value={note} onChange={(e) => setNote(e.target.value)} />
             <SwitchField label="وسم كعاجل" helper="يظهر أولاً لدى المفتي" checked={urgent} onChange={setUrgent} />
           </div>

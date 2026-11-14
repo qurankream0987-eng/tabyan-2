@@ -91,7 +91,7 @@ export default function Notifications() {
              <TextInput value={title} onChangeText={(value) => { setTitle(value); setResultMessage(""); }} placeholder="العنوان *" placeholderTextColor={colors.muted} maxLength={200} style={inputStyle} textAlign="right" />
              <TextInput value={body} onChangeText={(value) => { setBody(value); setResultMessage(""); }} placeholder="النص…" placeholderTextColor={colors.muted} maxLength={1000} multiline style={[...inputStyle, styles.textarea]} textAlign="right" />
              <AdminSelect label="نوع الإشعار" value={type} options={TYPES.map(([value, label]) => ({ value, label }))} onChange={(value) => setType(value as (typeof TYPES)[number][0])} />
-            <Pressable onPress={() => setRecurring((current) => !current)} style={styles.checkRow}><View style={[styles.checkbox, { borderColor: recurring ? colors.primary : colors.border, backgroundColor: recurring ? colors.primary : "transparent" }]} /> <Text style={[styles.checkText, { color: colors.text }]}>إشعار متكرر</Text></Pressable>
+            <Pressable onPress={() => setRecurring((current) => !current)} style={styles.checkRow}><View style={[styles.checkbox, { borderColor: recurring ? colors.primary : colors.border, backgroundColor: recurring ? colors.primary : "transparent" }]} /><Text style={[styles.checkText, { color: colors.text }]}>إشعار متكرر</Text></Pressable>
              {recurring ? <AdminSelect label="نمط التكرار" value={pattern} options={[["daily_morning", "يومي صباحاً (06:00)"], ["daily_noon", "يومي ظهراً (12:00)"], ["daily_evening", "يومي مساءً (21:00)"], ["weekly", "أسبوعي"]].map(([value, label]) => ({ value, label }))} onChange={setPattern} /> : null}
           </AdminSheet>
           <Card>

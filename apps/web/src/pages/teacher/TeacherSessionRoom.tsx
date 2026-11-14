@@ -74,12 +74,17 @@ export default function TeacherSessionRoom() {
   );
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col flex-1 min-h-0">
       <div className="flex items-center justify-between text-white/90">
         <div>
           <div className="font-amiri text-lg text-gold">{s.typeLabel}{s.topic ? ` — ${s.topic}` : ""}</div>
           <div className="font-readex text-xs text-white/60">الطالب: {s.studentName} · {fmtDateTime(s.scheduledAt)}</div>
         </div>
+        {s.status !== "in_progress" && (
+          <button onClick={() => navigate("/teacher")} className="shrink-0 rounded-full border border-white/20 px-3 py-1.5 font-readex text-xs text-white/80 transition hover:bg-white/10">
+            العودة
+          </button>
+        )}
       </div>
 
       {s.status === "in_progress" ? (

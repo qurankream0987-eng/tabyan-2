@@ -25,7 +25,13 @@ type AuthRouter = {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+/** Signing out reaches here twice (the button, then the root layout seeing the token go): once is enough. */
+let leavingAt = 0;
+
 export function navigateToWelcome(router: AuthRouter) {
+  const now = Date.now();
+  if (now - leavingAt < 1500) return;
+  leavingAt = now;
   // dismissAll on a stack with nothing to pop raises POP_TO_TOP "not handled".
   if (router.canDismiss()) router.dismissAll();
   router.replace("/guest");
