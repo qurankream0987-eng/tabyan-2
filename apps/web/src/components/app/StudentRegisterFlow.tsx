@@ -46,10 +46,12 @@ const STAGE_LABEL: Record<SchoolStage, string> = { primary: "الابتدائي�
 const MONTH_NAMES = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const daysInCalendarMonth = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).getUTCDate();
 
-function baseFlow(inSchool: boolean | null): Step[] {
-  // لا تحقق هاتف أو بريد في التسجيل — البريد الاختياري هو الخطوة الأخيرة دائماً
-  const base: Step[] = ["name", "birthdate", "phone", "school"];
-  return inSchool ? [...base, "level", "grade", "password", "email"] : [...base, "password", "email"];
+function baseFlow(inSchool: boolean | null, google?: { skipName: boolean }): Step[] {
+  // لا تحقق هاتف أو بريد في التسجيل — البريد الاختياري هو الخطوة الأخيرة دائماً.
+  // حساب جوجل يتخطى كلمة السر والبريد (والاسم إن كان اسم جوجل مكتملاً).
+  const base: Step[] = google?.skipName ? ["birthdate", "phone", "school"] : ["name", "birthdate", "phone", "school"];
+  const school: Step[] = inSchool ? ["level", "grade"] : [];
+  return google ? [...base, ...school] : [...base, ...school, "password", "email"];
 }
 
 const inputCls =
@@ -136,14 +138,20 @@ function ProgressBar({ index, total }: { index: number; total: number }) {
   );
 }
 
+export type GoogleRegistrationDraft = { ticket: string; fullName: string; email: string };
+
 export default function StudentRegisterFlow({
   open,
   onClose,
   startMode = "register",
+  googleDraft = null,
+  notice = "",
 }: {
   open: boolean;
   onClose: () => void;
   startMode?: StartMode;
+  googleDraft?: GoogleRegistrationDraft | null;
+  notice?: string;
 }) {
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -172,16 +180,21 @@ export default function StudentRegisterFlow({
   const [err, setErr] = useState("");
   // البريد الإلكتروني — خطوة اختيارية أخيرة
   const [email, setEmail] = useState("");
+  const [googleTicket, setGoogleTicket] = useState("");
+  // اسم جوجل الثلاثي المكتمل يتخطى خطوة الاسم.
+  const [googleSkipName, setGoogleSkipName] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   // خطوة البصمة بعد إنشاء الحساب — تحتاج الاسم لاستخدامه في الترحيب بعد التفعيل أو التخطي
   const [bioBusy, setBioBusy] = useState(false);
 
   const completeProfile = trpc.auth.completeProfile.useMutation();
+  const googleClient = trpc.auth.googleClient.useQuery(undefined, { enabled: open });
   const checkPhone = trpc.auth.checkPhone.useMutation();
   const studentPasswordLogin = trpc.auth.studentPasswordLogin.useMutation();
   const passwordLogin = trpc.auth.passwordLogin.useMutation();
 
   const busy = studentPasswordLogin.isPending || passwordLogin.isPending || completeProfile.isPending
-    || checkPhone.isPending || isWebLoginPending();
+    || checkPhone.isPending || googleBusy || isWebLoginPending();
   const birthDate = dobY && dobM && dobD ? `${dobY}-${dobM.padStart(2, "0")}-${dobD.padStart(2, "0")}` : "";
   const e164Phone = toE164(dial, phone);
   const phoneValidationError = phoneHasInvalidCharacters
@@ -197,6 +210,7 @@ export default function StudentRegisterFlow({
     password,
     confirmPassword: password2,
     email,
+    googleAccount: !!googleTicket,
   };
 
   const focusRegistrationField = (field: string) => {
@@ -221,16 +235,31 @@ export default function StudentRegisterFlow({
        setInSchool(null); setStage(null); setGrade(""); setErr("");
        setLoginIdentifier(""); setLoginPassword("");
        setEmail("");
+      setGoogleTicket("");
       setPassword(""); setPassword2(""); setShowPw(false); setShowPw2(false); setRememberMe(true);
       setBioBusy(false);
       // زر الدخول بالبصمة يظهر فقط إن كانت مفعّلة على هذا الجهاز والنظام يدعمها
       void isBiometricAvailable().then((ok) => setBioReady(ok && hasBiometricSession()));
-     } else {
-        setStep(initialStepFor(startMode));
-     }
-   }, [open, startMode]);
+    } else if (googleDraft) {
+      setGoogleTicket(googleDraft.ticket);
+      const googleName = normalizedStudentRegistrationName(googleDraft.fullName);
+      setFullName(googleName);
+      setEmail(googleDraft.email);
+      // جوجل أعطى الاسم والبريد المؤكد، ولا حاجة لكلمة سر: اسم مكتمل يبدأ من تاريخ الميلاد.
+      const nameReady = !validateStudentRegistrationStep("name", {
+        fullName: googleName, birthDate: "", phoneError: null, inSchool: null, schoolStage: null,
+        schoolGrade: "", password: "", confirmPassword: "", email: googleDraft.email, googleAccount: true,
+      });
+      setGoogleSkipName(nameReady);
+      setStep(nameReady ? "birthdate" : "name");
+      setErr("");
+    } else {
+      setStep(initialStepFor(startMode));
+      if (notice) setErr(notice);
+    }
+  }, [open, startMode, googleDraft, notice]);
 
-  const flow = baseFlow(inSchool);
+  const flow = baseFlow(inSchool, googleTicket ? { skipName: googleSkipName } : undefined);
   const stepIdx = Math.max(0, flow.indexOf(step)); // login/biometric خارج مسار التسجيل
 
   const finishLogin = (token: string, role: string, name: string) => {
@@ -274,8 +303,12 @@ export default function StudentRegisterFlow({
         schoolGrade: finalStage ? finalGrade : undefined,
         gpsLat: gps?.lat, gpsLng: gps?.lng,
         role: "student",
-        password, confirmPassword: password2, rememberMe,
+        // حساب جوجل يدخل بجوجل: لا تُنشأ له كلمة سر تبيان.
+        password: googleTicket ? undefined : password,
+        confirmPassword: googleTicket ? undefined : password2,
+        rememberMe,
         email: email.trim() ? email.trim().toLowerCase() : undefined,
+        googleTicket: googleTicket || undefined,
       });
       // الحساب أُنشئ — نخزّن الجلسة أولاً لأن تسجيل Passkey يتطلب جلسة فعالة (mutation محمي)
       authStore.set(res.token, res.role, fullName.trim());
@@ -312,6 +345,26 @@ export default function StudentRegisterFlow({
     setBioBusy(false);
     if (ok) return finishAfterBiometric(true);
     setErr("تعذّر تفعيل البصمة — يمكنك المتابعة بكلمة السر وإعدادها لاحقاً من صفحة الحساب");
+  };
+
+  const startGoogle = () => {
+    const clientId = googleClient.data?.clientId;
+    if (!clientId) {
+      setErr("دخول جوجل غير متاح الآن");
+      return;
+    }
+    const state = `web.${crypto.randomUUID()}`;
+    sessionStorage.setItem("tabyan.googleState", state);
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: googleClient.data?.redirectUri || "https://tibyanquran.com/api/auth/google/callback",
+      response_type: "code",
+      scope: "openid email profile",
+      state,
+      prompt: "select_account",
+    });
+    setGoogleBusy(true);
+    window.location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
   };
 
   const goNext = async () => {
@@ -352,7 +405,8 @@ export default function StudentRegisterFlow({
     }
 
     if (step === "school") {
-      return setStep(decision.nextStep!);
+      if (!decision.nextStep) return void submitCompleteProfile(null, "");
+      return setStep(decision.nextStep);
     }
 
     if (step === "level") {
@@ -360,7 +414,8 @@ export default function StudentRegisterFlow({
     }
 
     if (step === "grade") {
-      return setStep(decision.nextStep!);
+      if (!decision.nextStep) return void submitCompleteProfile(stage, grade);
+      return setStep(decision.nextStep);
     }
 
     if (step === "password") {
@@ -437,6 +492,19 @@ export default function StudentRegisterFlow({
       {step === "choice" && (
         <div>
           <StepHeader title="ابدأ رحلتك مجاناً" sub="سجّل الدخول إلى حسابك أو أنشئ حساب طالب جديداً" />
+          {googleClient.data?.clientId ? (
+            <>
+              <button
+                type="button"
+                onClick={startGoogle}
+                disabled={busy}
+                className="w-full rounded-xl border-2 border-input bg-white dark:bg-card py-3 font-readex font-bold text-sm text-foreground hover:bg-muted transition btn-press"
+              >
+                المتابعة بجوجل
+              </button>
+              <p className="my-3 text-center font-readex text-xs text-muted-foreground">أو</p>
+            </>
+          ) : null}
           <button
             type="button"
             onClick={() => { setErr(""); setStep("login"); }}
@@ -457,7 +525,12 @@ export default function StudentRegisterFlow({
 
       {step === "name" && (
         <div>
-          <StepHeader title="ما اسمك الكامل؟" sub="سيظهر اسمك لمعلمك وزملائك في الحلقة — اكتب ثلاثة أسماء، وكل اسم من حرفين فأكثر" />
+          <StepHeader
+            title="ما اسمك الكامل؟"
+            sub={googleTicket
+              ? "جوجل أكد الحساب. كمّل البيانات المطلوبة، والحساب مش هيتفتح غير بعد الحفظ."
+              : "سيظهر اسمك لمعلمك وزملائك في الحلقة — اكتب ثلاثة أسماء، وكل اسم من حرفين فأكثر"}
+          />
           <input
             autoFocus dir="rtl" value={fullName}
             onChange={(e) => {
@@ -619,6 +692,19 @@ export default function StudentRegisterFlow({
       {step === "login" && (
         <div>
           <StepHeader title="تسجيل الدخول" sub="استخدم رقم الهاتف أو البريد أو اسم المستخدم مع كلمة السر" />
+          {googleClient.data?.clientId ? (
+            <>
+              <button
+                type="button"
+                onClick={startGoogle}
+                disabled={busy}
+                className="w-full rounded-xl border-2 border-input bg-white dark:bg-card py-3 font-readex font-bold text-sm text-foreground hover:bg-muted transition btn-press"
+              >
+                المتابعة بجوجل
+              </button>
+              <p className="my-3 text-center font-readex text-xs text-muted-foreground">أو ادخل بكلمة السر</p>
+            </>
+          ) : null}
           <input
             autoFocus dir="ltr" value={loginIdentifier}
             onChange={(e) => { setLoginIdentifier(e.target.value); setErr(""); }}
@@ -670,7 +756,7 @@ export default function StudentRegisterFlow({
           </div>
           <ErrorText msg={err} />
           <PrimaryButton onClick={goNext} disabled={busy} className="w-full mt-5 py-3 text-base">
-            {completeProfile.isPending ? "جارٍ التسجيل…" : "التالي"}
+            {completeProfile.isPending ? "جارٍ التسجيل…" : googleTicket && inSchool === false ? "إنشاء الحساب" : "التالي"}
           </PrimaryButton>
         </div>
       )}
@@ -714,7 +800,7 @@ export default function StudentRegisterFlow({
             <button onClick={goBack} className="flex-1 rounded-xl border-2 border-input py-3 font-readex font-bold text-sm text-muted-foreground hover:bg-muted transition">
               السابق
             </button>
-            <PrimaryButton onClick={goNext} className="flex-1 py-3 text-base">التالي</PrimaryButton>
+            <PrimaryButton onClick={goNext} disabled={busy} className="flex-1 py-3 text-base">{completeProfile.isPending ? "جارٍ التسجيل…" : googleTicket ? "إنشاء الحساب" : "التالي"}</PrimaryButton>
           </div>
         </div>
       )}
@@ -794,9 +880,13 @@ export default function StudentRegisterFlow({
 
       {step === "email" && (
         <div>
-          <StepHeader title="البريد الإلكتروني (اختياري)" sub="للتواصل واستلام التنبيهات — يمكنك الإكمال بدونه" />
+          <StepHeader
+            title={googleTicket ? "بريد حساب جوجل" : "البريد الإلكتروني (اختياري)"}
+            sub={googleTicket ? "البريد ده جاي من جوجل ومتأكد، ومش محتاج تغيّره" : "للتواصل واستلام التنبيهات — يمكنك الإكمال بدونه"}
+          />
           <input
             dir="ltr" type="email" value={email} autoComplete="email"
+            readOnly={Boolean(googleTicket)}
             onChange={(e) => {
               const value = e.target.value;
               setEmail(value);

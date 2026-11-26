@@ -31,6 +31,9 @@ export type StudentRegistrationValues = {
   password: string;
   confirmPassword: string;
   email: string;
+  /** Signing up with a Google account: it signs in with Google and its email comes verified,
+   *  so the password and email steps are skipped and the school step (or grade) is the last. */
+  googleAccount?: boolean;
 };
 
 export type StudentRegistrationField =
@@ -155,12 +158,13 @@ export function getStudentRegistrationStepDecision(
   const nextSteps: Partial<Record<StudentRegistrationStep, StudentRegistrationStep>> = {
     name: "birthdate",
     birthdate: "phone",
-    school: values.inSchool ? "level" : "password",
+    school: values.inSchool ? "level" : values.googleAccount ? undefined : "password",
     level: "grade",
-    grade: "password",
+    grade: values.googleAccount ? undefined : "password",
     password: "email",
   };
-  // Phone requires the existing server availability check. Email is the final step.
+  // Phone requires the existing server availability check. Email is the final step
+  // (with a Google account, the school or grade step is: a null nextStep means submit).
   return { nextStep: nextSteps[step] ?? null, error: null };
 }
 
@@ -174,8 +178,7 @@ export function validateStudentRegistration(
     "phone",
     "school",
     ...(values.inSchool ? ["level", "grade"] as StudentRegistrationStep[] : []),
-    "password",
-    "email",
+    ...(values.googleAccount ? [] : ["password", "email"] as StudentRegistrationStep[]),
   ];
   for (const step of steps) {
     const error = validateStudentRegistrationStep(step, values, now);

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "342149367488",
+    "project_id": "tibyanquran",
+    "storage_bucket": "tibyanquran.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:342149367488:android:7fd3dde5d4b77832364f25",
+        "android_client_info": {
+          "package_name": "com.tabyan.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAA7Ds9NmRf2uGZRHHTB2m4FGxDjL3uX48"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

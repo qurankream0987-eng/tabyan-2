@@ -6,9 +6,10 @@ import { db } from "@workspace/db";
 import {
   bookAssignments, books, evaluations, levels, notifications, promotionRequests, qiraatCertificates,
   placementAttempts, recordings, scheduleChangeRequests, sessions, studentProgress, studentSettings,
-  students, teachers, users, weeklySchedules,
+  students, teachers, users, weeklySchedules, recitationTrainingConsents,
 } from "@workspace/db";
 import { curriculumBookVisible } from "./library";
+import { RECITATION_TRAINING_POLICY_VERSION } from "../recitation-contract";
 import { verifyVideoAttachmentProof, videoProofDurationIsPlacementSafe } from "../lib/video-attachment";
 import { requireOwnedPrivateMediaPath } from "../lib/user-storage-ownership";
 
@@ -262,6 +263,13 @@ export const studentRouter = createRouter({
         }
       }
 
+      let requestedLevelId: number | null = null;
+      if (input.levelId != null) {
+        const [chosen] = await db.select({ id: levels.id }).from(levels)
+          .where(and(eq(levels.id, input.levelId), eq(levels.isActive, true))).limit(1);
+        requestedLevelId = chosen?.id ?? null;
+      }
+
       // Claim the same account/path recording permit and submit the placement
       // in one transaction. The permit was already counted when the valid
       // local recording finished, so submission must not increment the quota.
@@ -283,6 +291,8 @@ export const studentRouter = createRouter({
           placementTestVideoUrl: input.videoUrl,
           placementTestStatus: "pending",
           placementPathType: input.pathType,
+          // The level picked before recording (any path), so the reviewer sees what was asked for.
+          placementRequestedLevelId: requestedLevelId,
           ...(tuhfaEligible ? { wantsTuhfa: input.studyTuhfa } : {}),
         }).where(and(
           eq(students.userId, ctx.user.id),
@@ -296,9 +306,12 @@ export const studentRouter = createRouter({
         }
       });
       const pathLabel = input.pathType === "tajweed_correction" ? "تصحيح التلاوة" : "حفظ ومراجعة القرآن";
+      const tuhfaNote = tuhfaEligible && typeof input.studyTuhfa === "boolean"
+        ? ` منظومة تحفة الأطفال: ${input.studyTuhfa ? "يريد حفظها" : "لا يريد حفظها"}.`
+        : "";
       await notifyAdmins(
         "📹 اختبار قبول جديد بانتظار المراجعة",
-        `الطالب ${ctx.user.fullName} أرسل فيديو اختبار القبول (المسار: ${pathLabel} — المدة: ${Math.ceil(verifiedVideo.durationSeconds)} ثانية). راجعه من لوحة الإدارة.`,
+        `الطالب ${ctx.user.fullName} أرسل فيديو اختبار القبول (المسار: ${pathLabel} — المدة: ${Math.ceil(verifiedVideo.durationSeconds)} ثانية).${tuhfaNote} راجعه من لوحة الإدارة.`,
         "result",
       );
       // مزامنة التعيين التلقائي مع الاختيار النهائي:
@@ -681,6 +694,22 @@ export const studentRouter = createRouter({
       if (existing) await db.update(studentSettings).set(input).where(eq(studentSettings.studentId, ctx.user.id));
       else await db.insert(studentSettings).values({ id: crypto.randomUUID(), studentId: ctx.user.id, ...input });
       return { ok: true };
+    }),
+
+  /** decided=false: the student was never asked (the app asks before the first recitation). */
+  recitationTrainingConsent: studentProcedure.query(async ({ ctx }) => {
+    const [row] = await db.select().from(recitationTrainingConsents).where(eq(recitationTrainingConsents.studentId, ctx.user.id)).limit(1);
+    return { decided: !!row, consented: row?.consented === true };
+  }),
+
+  /** Withdrawing stops new recordings at once; the server deletes the saved ones within the hour. */
+  setRecitationTrainingConsent: studentProcedure
+    .input(z.object({ consented: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      const values = { consented: input.consented, policyVersion: RECITATION_TRAINING_POLICY_VERSION, decidedAt: new Date(), purgedAt: null };
+      await db.insert(recitationTrainingConsents).values({ studentId: ctx.user.id, ...values })
+        .onConflictDoUpdate({ target: recitationTrainingConsents.studentId, set: values });
+      return { ok: true, consented: input.consented };
     }),
 
   requestScheduleChange: studentProcedure

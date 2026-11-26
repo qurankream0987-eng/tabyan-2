@@ -2,7 +2,8 @@ import { z } from "zod";
 import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { createRouter, protectedProcedure } from "../middleware";
-import { db, notifications, notificationSettings } from "@workspace/db";
+import { createHash } from "node:crypto";
+import { db, notifications, notificationSettings, pushDevices } from "@workspace/db";
 
 /** أنواع الإشعارات المدعومة + أولوياتها الافتراضية */
 export const NOTIFICATION_TYPES = [
@@ -165,4 +166,27 @@ export const notificationsRouter = createRouter({
       .where(eq(notificationSettings.userId, ctx.user.id)).limit(1);
     return s!;
   }),
+  /**
+   * The phone's push token (Firebase Cloud Messaging) for the signed-in user. A token moves to
+   * whoever signs in on that phone last; signing out of this session removes it.
+   */
+  registerPushDevice: protectedProcedure
+    .input(z.object({ token: z.string().min(20).max(512), platform: z.enum(["android", "ios", "web"]) }))
+    .mutation(async ({ ctx, input }) => {
+      const header = (ctx.req.headers["authorization"] as string) ?? "";
+      const sessionHash = header.startsWith("Bearer ") ? createHash("sha256").update(header.slice(7)).digest("hex") : null;
+      await db.insert(pushDevices).values({ token: input.token, userId: ctx.user.id, platform: input.platform, sessionHash })
+        .onConflictDoUpdate({
+          target: pushDevices.token,
+          set: { userId: ctx.user.id, platform: input.platform, sessionHash, lastError: null, updatedAt: new Date() },
+        });
+      return { ok: true };
+    }),
+
+  unregisterPushDevice: protectedProcedure
+    .input(z.object({ token: z.string().min(20).max(512) }))
+    .mutation(async ({ ctx, input }) => {
+      await db.delete(pushDevices).where(and(eq(pushDevices.token, input.token), eq(pushDevices.userId, ctx.user.id)));
+      return { ok: true };
+    }),
 });

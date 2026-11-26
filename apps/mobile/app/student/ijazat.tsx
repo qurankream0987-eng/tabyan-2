@@ -223,7 +223,7 @@ function QiraatLanding({
         <View style={styles.actionRow}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="تقديم إجازة رواية"
+            accessibilityLabel="تقديم الإجازة"
             onPress={onSubmit}
             style={({ pressed }) => [
               styles.actionButton,
@@ -232,7 +232,7 @@ function QiraatLanding({
             ]}
           >
             <Text style={[styles.primaryActionText, { color: isDark ? palette.night : palette.cream }]}>
-              تقديم إجازة رواية
+              تقديم الإجازة
             </Text>
           </Pressable>
           <Pressable

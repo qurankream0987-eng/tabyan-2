@@ -34,7 +34,6 @@ const TYPE_TOGGLES: Array<{ key: ToggleKey; label: string; hint: string; icon: I
   { key: "achievements", label: "الإنجازات", hint: "الشهادات وإتمام المستويات", icon: "certificate" },
   { key: "announcements", label: "إعلانات الإدارة", hint: "التعميمات والأخبار", icon: "bell" },
   { key: "ayahOfDay", label: "آية اليوم", hint: "آية يومية للتدبر", icon: "quran" },
-  { key: "payments", label: "المدفوعات", hint: "الفواتير والاشتراكات", icon: "file-text" },
 ];
 
 const DND_TOGGLES: Array<{ key: ToggleKey; label: string; hint: string; icon: IconName }> = [

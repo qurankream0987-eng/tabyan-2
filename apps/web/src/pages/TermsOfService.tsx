@@ -1,6 +1,7 @@
 import PublicLegalPage from "@/components/legal/PublicLegalPage";
 import { Link } from "react-router";
 import { publicSupportEmail } from "@/lib/public-contact";
+import { COMPANY_INFO } from "@workspace/tabyan-domain";
 
 const updatedAt = "٢ أكتوبر ٢٠٢٦";
 
@@ -9,15 +10,15 @@ export default function TermsOfService() {
     <PublicLegalPage
       title="الشروط والأحكام"
       metaTitle="الشروط والأحكام | تبيان — استخدام المنصة"
-      description="اقرأ شروط استخدام منصة تبيان للتعلّم القرآني والتسميع، ومسؤوليات الحساب والمحتوى، وحدود الخدمة، وبيانات الجهة القانونية التي ما زالت بحاجة إلى اعتماد."
+      description="اقرأ شروط استخدام منصة تبيان للتعلّم القرآني والتسميع، ومسؤوليات الحساب والمحتوى، وحدود الخدمة، وبيانات الشركة المشغّلة tibyanquran LLC."
       updatedAt={updatedAt}
     >
       <section>
         <h2 className="font-amiri text-2xl font-bold text-burgundy dark:text-gold">١. نطاق الشروط والجهة المشغّلة</h2>
         <p className="mt-3">
           تنظم هذه الشروط استخدام منصة تبيان للتعلّم القرآني، والدروس، والتقييمات، ومتابعة التقدّم، والتسميع. «تبيان» هو اسم
-          الخدمة الظاهر؛ لم تُقدَّم تسمية قانونية أو عنوان للجهة المشغّلة، كما لم يُحدّد القانون الحاكم أو الاختصاص القضائي.
-          لذلك هذه نسخة أولية ولا تعيّن كياناً أو محكمة بعينها، ويلزم استكمالها قبل اعتمادها.
+          الخدمة الظاهر، وتُشغّلها شركة tibyanquran LLC، وعنوانها: <span dir="ltr">1209 Mountain Road Pl NE, Ste N, Albuquerque, New Mexico 87110, United States</span>.
+          لم يُحدَّد بعد القانون الحاكم أو الاختصاص القضائي، لذلك هذه نسخة أولية لا تعيّن محكمة بعينها، ويلزم استكمالها قبل اعتمادها.
         </p>
       </section>
 
@@ -98,7 +99,10 @@ export default function TermsOfService() {
       <section>
         <h2 className="font-amiri text-2xl font-bold text-burgundy dark:text-gold">٩. التواصل والقانون الحاكم</h2>
         <p className="mt-3">
-          لم تُقدَّم بيانات الجهة القانونية أو نطاق اختصاصها، ولم نختر قانوناً أو محكمة نيابةً عن المشغّل.
+          للتواصل مع الشركة: البريد الإلكتروني{" "}
+          <a href={COMPANY_INFO.emailHref} dir="ltr" className="font-semibold text-burgundy underline underline-offset-4 dark:text-gold">{COMPANY_INFO.email}</a>،
+          والهاتف <a href={COMPANY_INFO.phoneHref} dir="ltr" className="font-semibold text-burgundy underline underline-offset-4 dark:text-gold">{COMPANY_INFO.displayPhone}</a>.
+          لم يُحدَّد نطاق الاختصاص القضائي بعد، ولم نختر قانوناً أو محكمة نيابةً عن المشغّل.
           {publicSupportEmail
             ? <> بريد الدعم العام المعلن هو <a href={`mailto:${publicSupportEmail}`} dir="ltr" className="font-semibold text-burgundy underline underline-offset-4 dark:text-gold">{publicSupportEmail}</a>.</>
             : " لم يُفعّل بريد دعم عام حتى الآن، ولم ننشر عنواناً غير متحقق منه."}

@@ -34,6 +34,14 @@ export default function Account() {
   const progress = trpc.student.progress.useQuery(undefined, { enabled: !!token });
   const myLib = trpc.library.myLibrary.useQuery(undefined, { enabled: !!token });
   const settingsQuery = trpc.student.settings.useQuery(undefined, { enabled: !!token });
+  const trainingConsent = trpc.student.recitationTrainingConsent.useQuery(undefined, { enabled: !!token });
+  const setTrainingConsent = trpc.student.setRecitationTrainingConsent.useMutation({
+    onSuccess: (result) => {
+      void utils.student.recitationTrainingConsent.invalidate();
+      toast(result.consented ? "شكراً لك، ستُحفظ تسميعاتك لتحسين التسميع." : "تم الإيقاف، وستُحذف تسميعاتك المحفوظة خلال ساعة.", "success");
+    },
+    onError: (error) => toast(userFacingErrorMessage(error, "تعذر حفظ الاختيار. حاول مرة أخرى."), "error"),
+  });
   const update = trpc.student.updateSettings.useMutation({
     onSuccess: () => { toast("حُفظت الإعدادات", "success"); void utils.student.settings.invalidate(); },
     onError: (error) => { toast(userFacingErrorMessage(error, "تعذر حفظ الإعدادات. حاول مرة أخرى."), "error"); void utils.student.settings.invalidate(); },
@@ -82,6 +90,10 @@ export default function Account() {
   // ?focus=delete (من صفحة الدعم/الخصوصية): نمرّر إلى بطاقة الحذف ونبرزها.
   const scrollRef = useRef<ScrollView | null>(null);
   const deleteCardY = useRef<number | null>(null);
+  // The delete section sits inside the settings card: its scroll position is the card's plus its own.
+  const settingsCardY = useRef(0);
+  const deleteInnerY = useRef<number | null>(null);
+  const syncDeleteY = () => { deleteCardY.current = deleteInnerY.current == null ? null : settingsCardY.current + deleteInnerY.current; };
   const [highlightDelete, setHighlightDelete] = useState(false);
   const focusDelete = focus === "delete";
   const ready = !me.isLoading;
@@ -163,6 +175,7 @@ export default function Account() {
       </Card>
 
       {/* الإعدادات */}
+      <View onLayout={(event) => { settingsCardY.current = event.nativeEvent.layout.y; syncDeleteY(); }}>
       <Card>
         <CardHeading title="الإعدادات" icon="settings" />
         <ThemePreferencePicker />
@@ -172,9 +185,16 @@ export default function Account() {
         {settingsQuery.error ? <ErrorState message="تعذر تحميل التفضيلات." onRetry={() => void settingsQuery.refetch()} /> : (
           <>
             <Toggle label="آية اليوم" desc="يومياً 6:00 صباحاً" checked={s?.ayahNotification ?? true} onChange={(v) => setSetting({ ayahNotification: v })} disabled={busy} showStatus />
-            <Toggle label="حديث اليوم" desc="يومياً 12:00 ظهراً" checked={s?.hadithNotification ?? true} onChange={(v) => setSetting({ hadithNotification: v })} disabled={busy} />
-            <Toggle label="درر ابن القيم" desc="يومياً 9:00 مساءً" checked={s?.ibnQayyimNotification ?? true} onChange={(v) => setSetting({ ibnQayyimNotification: v })} disabled={busy} />
             <Toggle label="تقرير النشاط الأسبوعي" checked={s?.activityNotification ?? false} onChange={(v) => setSetting({ activityNotification: v })} disabled={busy} />
+            {trainingConsent.data ? (
+              <Toggle
+                label="حفظ تسميعاتي لتحسين التسميع"
+                desc="يُحفظ صوت تسميعك لتدريب نظام التعرّف على التلاوة فقط. عند الإيقاف تُحذف تسجيلاتك خلال ساعة."
+                checked={trainingConsent.data.consented}
+                onChange={(v) => setTrainingConsent.mutate({ consented: v })}
+                disabled={setTrainingConsent.isPending}
+              />
+            ) : null}
             <Divider />
             <Text style={[styles.choiceLabel, { color: colors.text }]}>جودة الفيديو</Text>
             <View style={styles.choices}>
@@ -186,27 +206,25 @@ export default function Account() {
             </View>
           </>
         )}
+        {/* حذف الحساب — آخر الإعدادات */}
+        {data?.role === "student" || !data ? (
+          <View onLayout={(event) => { deleteInnerY.current = event.nativeEvent.layout.y; syncDeleteY(); }} style={[styles.deleteCard, styles.deleteSection, { borderColor: highlightDelete ? colors.danger : `${colors.danger}55`, borderWidth: highlightDelete ? 2 : 1 }]}>
+            <Text style={[styles.deleteHeading, { color: colors.danger }]}>حذف الحساب</Text>
+            <Text style={[styles.hint, { color: colors.muted }]}>ستظهر لك تفاصيل الحذف وتأكيده قبل إرسال الطلب. هذا الإجراء نهائي ولا يمكن التراجع عنه.</Text>
+            <Button label="حذف الحساب" icon="trash" variant="danger" testID="button-delete-account" onPress={() => { setDeleteError(null); setDeleteConfirmationOpen(true); }} style={styles.deleteButton} />
+          </View>
+        ) : null}
       </Card>
+      </View>
 
       {/* روابط لا تظهر في مكان آخر على الهاتف */}
       <Card style={styles.linksCard}>
-        <LinkRow label="إجازاتي وشهاداتي" icon="certificate" onPress={() => router.push("/student/ijazat" as never)} />
+        <LinkRow label="إجازاتي وشهاداتي" icon="certificate" onPress={() => router.push("/student/certificates" as never)} />
         <Divider />
         <LinkRow label="إعدادات الإشعارات" icon="bell" onPress={() => router.push("/student/notifications/settings" as never)} />
         <Divider />
         <LinkRow label="المساعدة والدعم" icon="help" onPress={() => router.push("/student/help" as never)} />
       </Card>
-
-      {/* حذف الحساب */}
-      {data?.role === "student" || !data ? (
-        <View onLayout={(event) => { deleteCardY.current = event.nativeEvent.layout.y; }}>
-          <Card style={[styles.deleteCard, { borderColor: highlightDelete ? colors.danger : `${colors.danger}66`, borderWidth: highlightDelete ? 2 : 1 }]}>
-            <Text style={[styles.deleteHeading, { color: colors.danger }]}>حذف الحساب</Text>
-            <Text style={[styles.hint, { color: colors.muted }]}>ستظهر لك تفاصيل الحذف وتأكيده قبل إرسال الطلب. هذا الإجراء نهائي ولا يمكن التراجع عنه.</Text>
-            <Button label="حذف الحساب" icon="trash" variant="danger" testID="button-delete-account" onPress={() => { setDeleteError(null); setDeleteConfirmationOpen(true); }} style={styles.deleteButton} />
-          </Card>
-        </View>
-      ) : null}
 
       <Button label="تسجيل الخروج" icon="logout" variant="danger" onPress={() => void signOut().then(() => navigateToWelcome(router))} />
       <Text style={[styles.footer, { color: colors.muted }]}>تبيان — نسخة تجريبية · مجانية 100٪ لوجه الله</Text>
@@ -337,6 +355,7 @@ const styles = StyleSheet.create({
   linkIcon: { width: 32, height: 32, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   linkLabel: { flex: 1, fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 13, textAlign: "right" },
   deleteCard: { gap: 8 },
+  deleteSection: { marginTop: 16, borderRadius: 16, padding: 12 },
   deleteHeading: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 16, textAlign: "right" },
   deleteButton: { marginTop: 4 },
   footer: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 10, textAlign: "center", marginTop: 14, marginBottom: 8 },

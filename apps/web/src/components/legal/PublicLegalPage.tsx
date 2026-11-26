@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router";
 import { publicSupportEmail } from "@/lib/public-contact";
+import CompanyFooterInfo from "@/components/legal/CompanyFooterInfo";
 
 type PublicLegalPageProps = {
   title: string;
@@ -149,6 +150,7 @@ export default function PublicLegalPage({
           <Link to="/privacy" className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">سياسة الخصوصية</Link>
           <Link to="/terms" className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">الشروط والأحكام</Link>
         </nav>
+        <CompanyFooterInfo className="mx-auto max-w-5xl px-4 pb-6 sm:px-6" />
       </footer>
     </div>
   );

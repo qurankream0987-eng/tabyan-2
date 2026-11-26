@@ -15,6 +15,7 @@ import {
   webauthnCredentials, weeklySchedules,
 } from "@workspace/db";
 import { categoryEnum } from "./fatwa";
+import { BROADCAST_AUDIENCES, dispatchBroadcast } from "../lib/admin-broadcast";
 import {
   enqueueAccountDeletionMedia,
   masterPasswordSchema,
@@ -127,6 +128,13 @@ const validateMcqQuestion = (input: {
 };
 
 /** أسماء المسارات بالعربية — تُستخدم في نص إشعار القبول الديناميكي */
+/** Paths a reviewing admin can place a student in, and those whose level is the student's current one. */
+const PLACEMENT_REVIEW_PATHS = ["quran", "tajweed_correction", "tajweed", "sharia"] as const;
+const PLACEMENT_PATHS_WITH_CURRENT_LEVEL = new Set<string>(["quran", "tajweed_correction"]);
+const REQUESTED_PATH_NAMES: Record<string, string> = {
+  quran: "حفظ ومراجعة القرآن الكريم", tajweed_correction: "تصحيح التلاوة", tajweed: "دروس التجويد", qiraat: "القراءات",
+};
+
 const PLACEMENT_PATH_LABELS: Record<string, string> = {
   quran: "مسار القرآن الكريم (حفظ ومراجعة)",
   tajweed_correction: "مسار تصحيح التلاوة",
@@ -695,12 +703,31 @@ export const adminRouter = createRouter({
     return db.select({ id: levels.id, name: levels.name, path: levels.path })
       .from(levels).where(eq(levels.isActive, true)).orderBy(levels.path, levels.orderIndex, levels.id);
   }),
+  // Without a path: every level a reviewer may place a student in (the Quran, recitation
+  // correction, tajweed and each Sharia subject), with the subject a Sharia level belongs to.
   placementLevelThresholds: adminProcedure
-    .input(z.object({ path: z.enum(["quran", "tajweed_correction"]) }))
-    .query(async ({ input }) => db.select({ id: levels.id, name: levels.name, path: levels.path })
-      .from(levels)
-      .where(and(eq(levels.isActive, true), eq(levels.path, input.path)))
-      .orderBy(levels.orderIndex, levels.id)),
+    .input(z.object({ path: z.enum(["quran", "tajweed_correction"]).optional() }))
+    .query(async ({ input }) => {
+      const rows = await db.select({ id: levels.id, name: levels.name, path: levels.path, subjectKey: levels.nameEn })
+        .from(levels)
+        .where(and(
+          eq(levels.isActive, true),
+          eq(levels.isHidden, false),
+          input.path ? eq(levels.path, input.path) : inArray(levels.path, [...PLACEMENT_REVIEW_PATHS]),
+        ))
+        .orderBy(levels.path, levels.orderIndex, levels.id);
+      const subjects = await db.select({ key: schema.shariaSubjects.key, name: schema.shariaSubjects.name, orderIndex: schema.shariaSubjects.orderIndex })
+        .from(schema.shariaSubjects).where(eq(schema.shariaSubjects.isActive, true));
+      const subjectOf = new Map(subjects.map((subject) => [subject.key, subject]));
+      return rows
+        .filter((row) => row.path !== "sharia" || subjectOf.has(row.subjectKey ?? ""))
+        .map((row) => ({
+          id: row.id, name: row.name, path: row.path,
+          subjectKey: row.path === "sharia" ? row.subjectKey : null,
+          subjectName: row.path === "sharia" ? subjectOf.get(row.subjectKey ?? "")?.name ?? null : null,
+          subjectOrder: row.path === "sharia" ? subjectOf.get(row.subjectKey ?? "")?.orderIndex ?? 0 : 0,
+        }));
+    }),
 
   placementList: adminProcedure.query(async () => {
     // The wait is counted from when the recording was sent, not from when the account was made.
@@ -710,12 +737,29 @@ export const adminRouter = createRouter({
       userId: students.userId, videoUrl: students.placementTestVideoUrl, accountCreatedAt: students.createdAt,
       submittedAt, pathType: students.placementPathType,
       name: users.fullName, schoolStage: students.schoolStage, schoolGrade: students.schoolGrade,
+      wantsTuhfa: students.wantsTuhfa,
+      requestedLevelId: students.placementRequestedLevelId,
     }).from(students).innerJoin(users, eq(students.userId, users.id))
       .where(and(eq(students.placementTestStatus, "pending"), sql`${students.placementTestVideoUrl} IS NOT NULL`));
+    // What the student chose before recording: the path (and Sharia subject) and the level.
+    const requestedIds = [...new Set(rows.map((row) => row.requestedLevelId).filter((id): id is number => id != null))];
+    const requested = requestedIds.length
+      ? await db.select({ id: levels.id, name: levels.name, path: levels.path, subjectKey: levels.nameEn }).from(levels).where(inArray(levels.id, requestedIds))
+      : [];
+    const subjectNames = new Map((await db.select({ key: schema.shariaSubjects.key, name: schema.shariaSubjects.name }).from(schema.shariaSubjects)).map((s) => [s.key, s.name]));
+    const requestedLabel = (id: number | null) => {
+      const level = requested.find((row) => row.id === id);
+      if (!level) return null;
+      const pathName = level.path === "sharia"
+        ? `الدروس الشرعية — ${subjectNames.get(level.subjectKey ?? "") ?? "مادة شرعية"}`
+        : REQUESTED_PATH_NAMES[level.path] ?? level.path;
+      return { levelId: level.id, path: level.path, pathName, levelName: level.name };
+    };
+    // Newest recording first.
     return rows.map(({ accountCreatedAt, submittedAt: sent, ...r }) => {
       const createdAt = sent ? new Date(sent) : accountCreatedAt;
-      return { ...r, createdAt, hoursAgo: hoursSince(createdAt) };
-    });
+      return { ...r, requested: requestedLabel(r.requestedLevelId), createdAt, hoursAgo: hoursSince(createdAt) };
+    }).sort((a, b) => new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime());
   }),
 
   placementReview: adminProcedure
@@ -749,8 +793,9 @@ export const adminRouter = createRouter({
             name: levels.name, path: levels.path, aqeedahLevelId: levels.aqeedahLevelId,
             isActive: levels.isActive,
           }).from(levels).where(eq(levels.id, input.resultLevelId)).limit(1);
-          if (!candidate || !candidate.isActive || candidate.path !== prev.pathType) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: "المستوى المختار لا ينتمي إلى مسار اختبار الطالب" });
+          // The admin may place the student in any reviewable path when the recording calls for it.
+          if (!candidate || !candidate.isActive || !(PLACEMENT_REVIEW_PATHS as readonly string[]).includes(candidate.path)) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "المستوى المختار ليس من مستويات القبول" });
           }
           acceptedLevel = candidate;
         }
@@ -758,7 +803,11 @@ export const adminRouter = createRouter({
         await tx.update(students).set({
           placementTestStatus: nextStatus,
           placementTestResultLevelId: input.resultLevelId, placementReviewNotes: input.notes,
-          currentLevelId: input.approve ? input.resultLevelId : undefined,
+          // A Quran or recitation-correction level is the student's current level; a tajweed or
+          // Sharia level is added to their courses (below) without replacing it.
+          currentLevelId: input.approve && acceptedLevel && PLACEMENT_PATHS_WITH_CURRENT_LEVEL.has(acceptedLevel.path) ? input.resultLevelId : undefined,
+          ...(acceptedLevel && PLACEMENT_PATHS_WITH_CURRENT_LEVEL.has(acceptedLevel.path) && acceptedLevel.path !== prev.pathType
+            ? { placementPathType: acceptedLevel.path as "quran" | "tajweed_correction" } : {}),
           ...(input.approve ? {} : prev.pathType === "quran"
             ? { placementQuranAttempts: 0 }
             : { placementCorrectionAttempts: 0 }),
@@ -791,8 +840,8 @@ export const adminRouter = createRouter({
           if (!alreadyApproved) {
             const pathLabel = acceptedLevel ? (PLACEMENT_PATH_LABELS[acceptedLevel.path] ?? acceptedLevel.path) : null;
             const body = acceptedLevel && pathLabel
-              ? `مبارك، لقد تم قبولك في مستوى ${acceptedLevel.name} ضمن ${pathLabel}. نسأل الله لك التوفيق والبركة في رحلتك التعليمية.${input.notes ? `\n\nملاحظات المشرف: ${input.notes}` : ""}`
-              : `مبارك، لقد تم قبولك في المنصة. نسأل الله لك التوفيق والبركة في رحلتك التعليمية.${input.notes ? `\n\nملاحظات المشرف: ${input.notes}` : ""}`;
+              ? `اعتُمدت في مستوى ${acceptedLevel.name} ضمن ${pathLabel}. نسأل الله لك التوفيق والبركة في رحلتك التعليمية.${input.notes ? `\n\nملاحظات المشرف: ${input.notes}` : ""}`
+              : `اعتُمد اختبارك في المنصة. نسأل الله لك التوفيق والبركة في رحلتك التعليمية.${input.notes ? `\n\nملاحظات المشرف: ${input.notes}` : ""}`;
             await tx.insert(notifications).values({
               id: crypto.randomUUID(), userId: input.studentId,
               title: "مبارك! تم قبولك 🎉", body,
@@ -918,7 +967,8 @@ export const adminRouter = createRouter({
   // ---------- Fatwa Management ----------
   fatwaInbox: adminProcedure
     .input(z.object({
-      tab: z.enum(["pending", "assigned", "answered", "published", "rejected"]).default("pending"),
+      // Questions are routed to a mufti as they arrive, so "all" is the useful default view.
+      tab: z.enum(["all", "pending", "assigned", "answered", "published", "rejected"]).default("all"),
       priority: z.enum(["urgent", "normal"]).optional(),
       category: categoryEnum.optional(),
       muftiId: z.string().optional(),
@@ -926,6 +976,7 @@ export const adminRouter = createRouter({
     }))
     .query(async ({ input }) => {
       const statusMap: Record<string, ("pending" | "assigned" | "answered" | "published" | "rejected" | "cancelled")[]> = {
+        all: ["pending", "assigned", "answered", "published", "rejected", "cancelled"],
         pending: ["pending"], assigned: ["assigned"], answered: ["answered"],
         published: ["published"], rejected: ["rejected", "cancelled"],
       };
@@ -946,7 +997,9 @@ export const adminRouter = createRouter({
       return rows.map((q) => ({
         ...q, categoryLabel: CATEGORY_LABELS[q.category] ?? q.category,
         studentName: nameOf(q.studentId), muftiName: q.muftiId ? nameOf(q.muftiId) : null,
-        hoursAgo: hoursSince(q.assignedAt ?? q.createdAt),
+        // Waiting time counts from when the student sent the question.
+        hoursAgo: hoursSince(q.createdAt),
+        assignedHoursAgo: q.assignedAt ? hoursSince(q.assignedAt) : null,
         answer: answers.find((a) => a.questionId === q.id) ?? null,
       }));
     }),
@@ -1005,7 +1058,7 @@ export const adminRouter = createRouter({
     .input(z.object({
       answerId: z.string(),
       action: z.enum(["publish_public", "publish_private", "reject"]),
-      editedText: z.string().min(50).max(2000).optional(),
+      editedText: z.string().trim().min(1).max(2000).optional(),
       notes: z.string().max(500).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
@@ -1028,7 +1081,8 @@ export const adminRouter = createRouter({
         await db.update(fatwaQuestions).set({ status: "published" }).where(eq(fatwaQuestions.id, answer.questionId));
         await notify(question.studentId, "تم نشر إجابة سؤالك ✅", undefined, "fatwa");
       } else {
-        await db.update(fatwaQuestions).set({ status: "answered" }).where(eq(fatwaQuestions.id, answer.questionId));
+        // A rejected answer sends the question back to its mufti to answer again.
+        await db.update(fatwaQuestions).set({ status: "assigned" }).where(eq(fatwaQuestions.id, answer.questionId));
       }
       await audit(ctx.user.id, `fatwa_answer_${input.action}`, "fatwa_answer", input.answerId);
       return { ok: true };
@@ -1382,46 +1436,72 @@ export const adminRouter = createRouter({
   // ---------- Notifications ----------
   notificationCreate: adminProcedure
     .input(z.object({
-      audienceType: z.enum(["all_students", "all_teachers", "specific_level", "specific_user"]),
-      audienceTarget: z.string().optional(),
+      audienceType: z.enum(BROADCAST_AUDIENCES),
+      audienceTarget: z.string().max(36).optional(),
+      /** The chosen accounts for "specific_users" (up to 500). */
+      audienceUserIds: z.array(z.string().max(36)).max(500).optional(),
       title: z.string().min(2).max(200), body: z.string().max(1000).optional(),
       notifType: z.enum(["general", "reminder", "result", "activity", "ayah_day", "hadith_day", "ibn_qayyim", "session", "fatwa", "recording"]).optional(),
       type: z.enum(["general", "reminder", "result", "activity", "ayah_day", "hadith_day", "ibn_qayyim", "session", "fatwa", "recording"]).optional(),
       isRecurring: z.boolean().optional(),
       recurrencePattern: z.string().max(50).optional(),
+      /** A later time sends it then (checked every minute); now or empty sends it at once. */
       scheduledAt: z.string().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const resolvedType = input.notifType ?? input.type ?? "general";
+      const scheduledAt = input.scheduledAt ? new Date(input.scheduledAt) : null;
+      if (scheduledAt && Number.isNaN(scheduledAt.getTime())) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "موعد الإرسال غير صالح" });
+      }
+      const userIds = input.audienceType === "specific_user"
+        ? (input.audienceTarget ? [input.audienceTarget] : input.audienceUserIds ?? []).slice(0, 1)
+        : input.audienceType === "specific_users" ? input.audienceUserIds ?? [] : [];
+      if ((input.audienceType === "specific_user" || input.audienceType === "specific_users") && !userIds.length) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "اختر المستخدمين الذين يصلهم الإشعار" });
+      }
+      if (input.audienceType === "specific_level" && !input.audienceTarget) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "اختر المستوى" });
+      }
       const sentId = crypto.randomUUID();
       await db.insert(adminNotificationsSent).values({
         id: sentId, adminId: ctx.user.id, title: input.title, body: input.body,
-        audienceType: input.audienceType, audienceTarget: input.audienceTarget,
+        audienceType: input.audienceType,
+        audienceTarget: input.audienceType === "specific_level" ? input.audienceTarget : userIds.length === 1 ? userIds[0] : null,
+        audienceUserIds: userIds.length ? userIds : null,
         notificationType: resolvedType,
         isRecurring: input.isRecurring ?? false,
         recurrencePattern: input.recurrencePattern ?? null,
-        scheduledAt: input.scheduledAt ? new Date(input.scheduledAt) : null,
+        scheduledAt,
       });
-      let targetUsers: string[] = [];
-      if (input.audienceType === "all_students") {
-        const us = await db.select({ id: users.id }).from(users).where(eq(users.role, "student"));
-        targetUsers = us.map((u) => u.id);
-      } else if (input.audienceType === "all_teachers") {
-        const us = await db.select({ id: users.id }).from(users).where(eq(users.role, "teacher"));
-        targetUsers = us.map((u) => u.id);
-      } else if (input.audienceType === "specific_user" && input.audienceTarget) {
-        targetUsers = [input.audienceTarget];
-      } else if (input.audienceType === "specific_level" && input.audienceTarget) {
-        const lvId = parseInt(input.audienceTarget);
-        const st = await db.select({ userId: schema.students.userId }).from(schema.students).where(eq(schema.students.currentLevelId, lvId));
-        targetUsers = st.map((s) => s.userId);
-      }
-      for (const userId of targetUsers) {
-        await db.insert(notifications).values({ id: crypto.randomUUID(), userId, title: input.title, body: input.body, type: resolvedType as never });
-      }
-      await audit(ctx.user.id, "send_notification", "notification", sentId, { audienceType: input.audienceType, count: targetUsers.length });
-      return { ok: true, sent: targetUsers.length, sentCount: targetUsers.length };
+      const [row] = await db.select().from(adminNotificationsSent).where(eq(adminNotificationsSent.id, sentId)).limit(1);
+      // A later time waits for the minute job; otherwise the audience receives it now.
+      const scheduled = !!scheduledAt && scheduledAt.getTime() > Date.now() + 30_000;
+      const sent = scheduled ? 0 : await dispatchBroadcast(row);
+      await audit(ctx.user.id, scheduled ? "schedule_notification" : "send_notification", "notification", sentId, { audienceType: input.audienceType, count: sent });
+      return { ok: true, scheduled, sent, sentCount: sent, scheduledAt: scheduled ? scheduledAt!.toISOString() : null };
     }),
+
+  /** Cancels a scheduled admin message that has not gone out yet. */
+  notificationCancelScheduled: adminProcedure
+    .input(z.object({ id: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const removed = await db.delete(adminNotificationsSent)
+        .where(and(eq(adminNotificationsSent.id, input.id), sql`${adminNotificationsSent.dispatchedAt} IS NULL`))
+        .returning({ id: adminNotificationsSent.id });
+      if (!removed.length) throw new TRPCError({ code: "NOT_FOUND", message: "الإشعار أُرسل بالفعل أو غير موجود" });
+      await audit(ctx.user.id, "cancel_scheduled_notification", "notification", input.id);
+      return { ok: true };
+    }),
+
+  /** How many active users have a phone set up for push notifications (for the compose screen). */
+  notificationPushReach: adminProcedure.query(async () => {
+    const [row] = await db.select({
+      devices: sql<number>`count(*)::int`,
+      users: sql<number>`count(distinct ${schema.pushDevices.userId})::int`,
+    }).from(schema.pushDevices);
+    return { devices: row?.devices ?? 0, users: row?.users ?? 0, pushConfigured: !!process.env.FIREBASE_SERVICE_ACCOUNT?.trim() };
+  }),
 
   notificationsTemplates: adminProcedure.query(() => [
     { key: "welcome", title: "أهلاً بك في تبيان", body: "نسعد بانضمامك إلى منصة تبيان لتعليم القرآن الكريم. رحلتك تبدأ الآن.", type: "general" },

@@ -52,7 +52,8 @@ test("Native welcome stacks the three web calls to action and preserves splash h
   const login = hero.indexOf('testID="welcome-login"');
   const mushaf = hero.indexOf('testID="welcome-open-mushaf"');
   assert.ok(register >= 0 && login > register && mushaf > login);
-  assert.ok(hero.includes("useReducedMotion"));
+  // The logo stands still (no float loop) on the plain page background.
+  assert.ok(!/Animated.loop/.test(hero));
   assert.ok(!hero.includes("Platform.OS"));
   assert.ok(!/minHeight: layout\\.usableHeight|flexGrow: 1/.test(hero));
 

@@ -32,6 +32,7 @@ export function LiveRecitationScreen({
   rangeKeys,
   revealedKeys,
   plainOutside = false,
+  showOtherSurahs = false,
   prompt,
   errorText,
   onPause,
@@ -51,6 +52,8 @@ export function LiveRecitationScreen({
   revealedKeys: ReadonlySet<string>;
   /** The whole page in its own ink, the ayahs before the start too (a session from a chosen ayah). */
   plainOutside?: boolean;
+  /** The other surahs on the page stay drawn (reading from anywhere may go on into the next one). */
+  showOtherSurahs?: boolean;
   /** Shown instead of "يستمع" while listening, e.g. before the reader's place is known. */
   prompt?: string;
   errorText: string | null;
@@ -76,8 +79,8 @@ export function LiveRecitationScreen({
   const reading = match?.reading ?? null;
   const wordFeedback = match?.wordFeedback ?? NO_FEEDBACK;
   const recitation = useMemo(
-    () => ({ rangeKeys, currentWord: reading, wordFeedback, hideMode, revealedKeys, plainOutside }),
-    [rangeKeys, reading, wordFeedback, hideMode, revealedKeys, plainOutside],
+    () => ({ rangeKeys, currentWord: reading, wordFeedback, hideMode, revealedKeys, plainOutside, showOtherSurahs }),
+    [rangeKeys, reading, wordFeedback, hideMode, revealedKeys, plainOutside, showOtherSurahs],
   );
   // A page is drawn unseen until it is measured; the page before stays up meanwhile, so a turn never flashes blank paper.
   const [shown, setShown] = useState<MushafPageData | undefined>(undefined);

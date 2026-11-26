@@ -7,6 +7,7 @@ import { Alert, Linking, Pressable, StyleSheet, Text, View } from "react-native"
 import { Button, Card, Header, Icon, Screen } from "../components/ui";
 import { useAuth } from "../lib/auth";
 import { palette, useTheme } from "../lib/theme";
+import { CompanyFooterInfo } from "../components/app/company-footer-info";
 
 export default function SupportScreen() {
   const { colors } = useTheme();
@@ -161,6 +162,7 @@ export default function SupportScreen() {
             style={styles.privacyButton}
           />
         </Card>
+        <CompanyFooterInfo style={{ marginTop: 8, marginBottom: 16 }} />
       </Screen>
     </>
   );

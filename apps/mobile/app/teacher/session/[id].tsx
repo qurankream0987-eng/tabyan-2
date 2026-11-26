@@ -1,8 +1,8 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { formatDateTime } from "../../../lib/format";
-import { Alert, Text } from "react-native";
+
+import { Alert, StyleSheet, Text, View } from "react-native";
 import { useCallback, useRef, useState } from "react";
-import { Badge, Button, Card, EmptyState } from "../../../components/ui";
+import { Badge, Button, EmptyState } from "../../../components/ui";
 import { trpc } from "../../../lib/trpc";
 import { useAuth } from "../../../lib/auth";
 import { TeacherScreen } from "../../../components/teacher/teacher-screen";
@@ -83,16 +83,14 @@ export default function SessionRoom() {
     <TeacherScreen title="غرفة الحصة" back loading={q.isLoading} error={!!q.error} retry={() => void q.refetch()}>
       {s ? (
         <>
-          <Card accent>
-            <Badge label={STATUS_LABELS[String(s.status)] ?? String(s.status)} tone={s.status === "completed" ? "success" : s.status === "cancelled" ? "danger" : s.status === "in_progress" ? "success" : "gold"} />
-            <Text style={{ textAlign: "right", fontWeight: "bold", fontSize: 18, marginTop: 12, color: colors.text }}>{s.typeLabel ?? s.sessionType}</Text>
-            {s.topic ? <Text style={{ textAlign: "right", color: colors.text, marginTop: 5 }}>{s.topic}</Text> : null}
-            <Text style={{ textAlign: "right", color: colors.text, marginTop: 5 }}>الطالب: {s.studentName}</Text>
-            <Text style={{ textAlign: "right", color: colors.muted, marginTop: 5 }}>{formatDateTime(s.scheduledAt) || "موعد غير محدد"} · {s.durationMinutes} دقيقة</Text>
-            <Text style={{ textAlign: "right", color: colors.muted, marginTop: 10 }}>
-              {s.status === "in_progress" ? "الحلقة جارية. استخدم غرفة الاتصال أدناه." : s.status === "completed" ? "انتهت الحلقة ويمكنك حفظ تقييم الطالب." : s.status === "cancelled" ? "أُلغيت هذه الحلقة." : "ابدأ الحلقة عندما يحين الموعد ليتمكن الطالب من الدخول."}
-            </Text>
-          </Card>
+          {/* Who and what, in one line; the camera below gets the room. */}
+          <View style={styles.headline}>
+            <Text numberOfLines={1} style={[styles.student, { color: colors.text }]}>{s.studentName}</Text>
+            <Text numberOfLines={1} style={[styles.course, { color: colors.muted }]}>{s.topic ? `${s.typeLabel ?? s.sessionType} — ${s.topic}` : (s.typeLabel ?? s.sessionType)}</Text>
+            {s.status !== "in_progress" ? (
+              <Badge label={STATUS_LABELS[String(s.status)] ?? String(s.status)} tone={s.status === "completed" ? "success" : s.status === "cancelled" ? "danger" : "gold"} style={styles.badge} />
+            ) : null}
+          </View>
           {actionError ? <Text style={{ color: colors.danger, textAlign: "right", marginBottom: 10 }}>{actionError}</Text> : null}
           {s.status === "in_progress" ? (
             <>
@@ -118,3 +116,10 @@ export default function SessionRoom() {
     </TeacherScreen>
   );
 }
+
+const styles = StyleSheet.create({
+  headline: { alignItems: "flex-end", marginBottom: 4, gap: 2 },
+  student: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 18, textAlign: "right" },
+  course: { fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 13, textAlign: "right" },
+  badge: { marginTop: 6 },
+});

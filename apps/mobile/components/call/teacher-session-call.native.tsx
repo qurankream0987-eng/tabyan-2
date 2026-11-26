@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import * as FileSystem from "expo-file-system/legacy";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import {
   MediaStream,
   RTCIceCandidate,
@@ -589,6 +589,11 @@ const TeacherSessionCall = forwardRef<TeacherSessionCallHandle, TeacherSessionCa
     localRef.current?.getVideoTracks().forEach((track) => { track.enabled = !camOn; });
     setCamOn((value) => !value);
   };
+  // The student is the one watched; anyone else (a supervisor) gets a normal tile below.
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const stageHeight = Math.round(Math.min(windowHeight * 0.55, windowWidth * 1.3));
+  const mainPeer = peers.find((peer) => peer.role === "student") ?? peers[0] ?? null;
+  const otherPeers = peers.filter((peer) => peer !== mainPeer);
 
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -623,13 +628,27 @@ const TeacherSessionCall = forwardRef<TeacherSessionCallHandle, TeacherSessionCa
       {phase === "permission" ? <Button label="السماح بالكاميرا والميكروفون" icon="video" onPress={retry} /> : null}
       {phase === "joined" && peers.length === 0 ? <Text style={[styles.empty, { color: colors.muted }]}>تم دخولك — بانتظار انضمام الطالب…</Text> : null}
       {phase === "connected" && !peers.some((peer) => peer.role === "student" && peer.state === "connected") ? <Text style={[styles.empty, { color: colors.muted }]}>تم فقدان الوسائط مؤقتًا — جارٍ إعادة الاتصال.</Text> : null}
-      {localStream ? (
+      {/* The student fills a large stage; the teacher's own camera is a small box in its corner. */}
+      {mainPeer || localStream ? (
         <View style={[styles.tile, { borderColor: colors.border }]}>
-          <RTCView streamURL={localStream.toURL()} objectFit="cover" mirror style={styles.video} />
-          <Text style={[styles.tileLabel, { color: colors.text, backgroundColor: colors.card }]}>أنت — {displayName || "المعلم"}</Text>
+          {mainPeer ? (
+            mainPeer.stream
+              ? <RTCView streamURL={mainPeer.stream.toURL()} objectFit="cover" style={[styles.video, { height: stageHeight }]} />
+              : <View style={[styles.noMedia, { height: stageHeight, backgroundColor: colors.input }]}><Text style={[styles.noMediaText, { color: colors.muted }]}>بانتظار وسائط {roleLabel(mainPeer.role)}…</Text></View>
+          ) : localStream ? (
+            <RTCView streamURL={localStream.toURL()} objectFit="cover" mirror style={[styles.video, { height: stageHeight }]} />
+          ) : null}
+          {mainPeer && localStream ? (
+            <View style={[styles.selfView, { borderColor: colors.card }]}>
+              <RTCView streamURL={localStream.toURL()} objectFit="cover" mirror zOrder={1} style={styles.selfVideo} />
+            </View>
+          ) : null}
+          <Text style={[styles.tileLabel, { color: colors.text, backgroundColor: colors.card }]}>
+            {mainPeer ? `${mainPeer.name} — ${roleLabel(mainPeer.role)}` : `أنت — ${displayName || "المعلم"}`}
+          </Text>
         </View>
       ) : null}
-      {peers.map((peer) => (
+      {otherPeers.map((peer) => (
         <View key={peer.peerId} style={[styles.tile, { borderColor: colors.border }]}>
           {peer.stream ? <RTCView streamURL={peer.stream.toURL()} objectFit="cover" style={styles.video} /> : <View style={[styles.noMedia, { backgroundColor: colors.input }]}><Text style={[styles.noMediaText, { color: colors.muted }]}>بانتظار وسائط {roleLabel(peer.role)}…</Text></View>}
           <Text style={[styles.tileLabel, { color: colors.text, backgroundColor: colors.card }]}>{peer.name} — {roleLabel(peer.role)}</Text>
@@ -684,6 +703,8 @@ const styles = StyleSheet.create({
   empty: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 13, lineHeight: 22, textAlign: "right", marginTop: 16 },
   tile: { borderWidth: 1, borderRadius: 12, overflow: "hidden", marginTop: 14, backgroundColor: "#111827" },
   video: { width: "100%", height: 210, backgroundColor: "#111827" },
+  selfView: { position: "absolute", top: 10, left: 10, width: 96, height: 132, borderRadius: 12, borderWidth: 2, overflow: "hidden", backgroundColor: "#111827" },
+  selfVideo: { width: "100%", height: "100%" },
   noMedia: { height: 110, alignItems: "center", justifyContent: "center" },
   noMediaText: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 12 },
   tileLabel: { fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 11, textAlign: "right", paddingHorizontal: 10, paddingVertical: 8 },

@@ -807,13 +807,8 @@ export default function Placement() {
             <Icon name="star" size={40} color={palette.goldDark} />
           </View>
           <Text style={[styles.resultTitle, { color: colors.primary }]}>تهانينا!</Text>
-          <Text style={[styles.resultBold, { color: colors.text }]}>تم إرسال اختبارك بنجاح</Text>
-          <Text style={[styles.resultSub, { color: colors.muted }]}>وصل فيديوك إلى المشرف للمراجعة</Text>
-          {!isTilawah ? (
-            <Text style={[styles.resultBold, { color: colors.text, marginTop: 12 }]}>
-              تم إرسال الفيديو بنجاح. سيقوم معلم القرآن بمراجعته، وستتلقى الرد خلال ٢٤ ساعة.
-            </Text>
-          ) : null}
+          <Text style={[styles.resultBold, { color: colors.text }]}>وصل فيديوك إلى المشرف للمراجعة</Text>
+          <Text style={[styles.resultSub, { color: colors.muted }]}>ستتلقى الرد خلال ٢٤ ساعة</Text>
         </Card>
         <Card style={styles.timelineCard}>
           <Text style={[styles.timelineTitle, { color: colors.primary }]}>حالة الاختبار</Text>
@@ -824,7 +819,6 @@ export default function Placement() {
           </View>
         </Card>
         <Card>
-          <Text style={[styles.reviewNote, { color: colors.text }]}>سيتم مراجعة الاختبار والرد خلال ٢٤ ساعة من الإرسال</Text>
           <Text style={[styles.reviewListTitle, { color: colors.text }]}>سيتم إشعارك عند:</Text>
           {["الموافقة على طلبك", "فتح المواعيد للاختيار", "طلب إعادة التسجيل (مع ملاحظات)"].map((t) => (
             <View key={t} style={styles.bulletRow}><View style={styles.bullet} /><Text style={[styles.bulletText, { color: colors.text }]}>{t}</Text></View>
@@ -892,7 +886,8 @@ export default function Placement() {
   if (status.error && !status.data) return <StudentScreen title={title}><ErrorState onRetry={() => void status.refetch()} /></StudentScreen>;
   if (!permission) return <StudentScreen title={title}><LoadingState /></StudentScreen>;
 
-  const instructions = isTilawah ? INSTRUCTIONS : [...INSTRUCTIONS, ...QURAN_RECORDING_INSTRUCTIONS];
+  // One list for both paths: the setup tips used to repeat in a box above it.
+  const instructions = [...INSTRUCTIONS, ...QURAN_RECORDING_INSTRUCTIONS];
   const currentStep = Platform.OS === "ios"
     ? previewModel.phase === "UPLOADING" ? 3 : isIOSPlacementPreviewPhase(previewModel.phase) ? 2 : 1
     : isUploading || submit.isPending ? 3 : videoUri ? 2 : 1;
@@ -1011,9 +1006,6 @@ export default function Placement() {
         <View style={[styles.stepIcon, { backgroundColor: `${colors.primary}1a` }]}>
           <SectionIcon name="camera" size={34} />
         </View>
-        <Text style={[styles.introBox, { backgroundColor: `${colors.primary}0d`, color: colors.text }]}>
-          ضع الهاتف بشكل مستقيم، واجلس في مكان هادئ قبل بدء اختبار القبول.
-        </Text>
         </> : null}
         <View style={[styles.stepsRow, Platform.OS === "ios" && videoUri ? { marginTop: 0 } : undefined]}>
           {steps.map((label, i) => {
@@ -1299,7 +1291,8 @@ export default function Placement() {
       </Card>
 
       {/* التعليمات */}
-      {!cameraMode && (Platform.OS !== "ios" || !videoUri) ? <Card key="placement-instructions">
+      {/* Instructions are for before recording; once there is a video they only push the send button down. */}
+      {!cameraMode && !videoUri ? <Card key="placement-instructions">
         <Text style={[styles.instructionsTitle, { color: colors.primary }]}>التعليمات</Text>
         {instructions.map((t) => (
           <View key={t} style={styles.bulletRow}><View style={styles.bullet} /><Text style={[styles.bulletText, { color: colors.text }]}>{t}</Text></View>
@@ -1384,7 +1377,6 @@ const styles = StyleSheet.create({
   resultTitle: { fontFamily: "Amiri_700Bold", fontSize: 27 },
   resultBold: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 14.5, textAlign: "center", marginTop: 6, lineHeight: 24 },
   resultSub: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 12.5, marginTop: 4, textAlign: "center" },
-  reviewNote: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 13, textAlign: "right", lineHeight: 22 },
   reviewListTitle: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 13, textAlign: "right", marginTop: 12, marginBottom: 8 },
   levelPill: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 18, paddingVertical: 8, marginTop: 10 },
   levelPillText: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 14 },
@@ -1395,7 +1387,6 @@ const styles = StyleSheet.create({
   rejectedNotes: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 13, lineHeight: 22, textAlign: "right", marginTop: 6 },
   rejectedAttempts: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 11, textAlign: "right", marginTop: 8 },
   stepIcon: { width: 48, height: 48, borderRadius: 16, alignItems: "center", justifyContent: "center", marginBottom: 12 },
-  introBox: { borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11, fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 12.5, lineHeight: 21, textAlign: "center", overflow: "hidden" },
   stepsRow: { flexDirection: "row-reverse", justifyContent: "center", gap: 18, marginTop: 18 },
   stepItem: { alignItems: "center", gap: 5 },
   stepDot: { width: 30, height: 30, borderRadius: 15, borderWidth: 2, alignItems: "center", justifyContent: "center" },

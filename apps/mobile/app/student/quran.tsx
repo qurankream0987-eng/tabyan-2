@@ -24,6 +24,9 @@ export default function Quran() {
   // عدّاد الواجبات المعلّقة كما على الموقع (QuranMenu): «N بانتظار تسميعك».
   const assignments = trpc.recitationAssignments.mine.useQuery(undefined, { enabled: !!token });
   const pendingAssignments = (assignments.data ?? []).filter((row) => row.assignment.status === "assigned").length;
+  // Recitation assignments open only once the admin has approved the placement test.
+  const dashboard = trpc.student.dashboard.useQuery(undefined, { enabled: !!token });
+  const placementApproved = (dashboard.data as { student?: { placementTestStatus?: string } } | undefined)?.student?.placementTestStatus === "approved";
 
   const title = "القرآن الكريم";
   const subtitle = "اختر مسارك القرآني";
@@ -36,12 +39,13 @@ export default function Quran() {
   const bubble = isDark ? `${palette.gold}1a` : `${palette.burgundy}14`;
 
   // نفس أقسام الموقع وترتيبها (QuranMenu): حفظ ومراجعة، تصحيح التلاوة، واجبات التسميع، القراءات.
-  const sections: Array<{ href: string; icon: SectionIconName; title: string; badge?: { label: string; locked: boolean } }> = [
+  const allSections: Array<{ href: string; icon: SectionIconName; title: string; badge?: { label: string; locked: boolean } }> = [
     { href: "/student/levels/quran", icon: "hifz", title: "حفظ ومراجعة القرآن" },
     { href: "/student/tilawah", icon: "tilawah", title: "تصحيح التلاوة" },
     { href: "/student/recitation", icon: "graduation", title: "واجبات التسميع", badge: pendingAssignments ? { label: `${pendingAssignments} بانتظار تسميعك`, locked: false } : undefined },
     { href: "/student/ijazat", icon: "qiraat", title: "القراءات", badge: qiraatBadge },
   ];
+  const sections = allSections.filter((section) => section.href !== "/student/recitation" || placementApproved);
 
   return (
     <StudentScreen title={title} subtitle={subtitle}>

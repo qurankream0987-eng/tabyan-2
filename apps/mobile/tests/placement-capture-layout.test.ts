@@ -33,7 +33,7 @@ describe("iOS placement presentation modes", () => {
     const screen = readFileSync(new URL("../components/student/student-screen.tsx", import.meta.url), "utf8");
     expect(source).toContain('key="placement-capture"');
     expect(source).toContain('!cameraMode ? <Card key="placement-guidance"');
-    expect(source).toContain('!cameraMode && (Platform.OS !== "ios" || !videoUri) ? <Card key="placement-instructions"');
+    expect(source).toContain('!cameraMode && !videoUri ? <Card key="placement-instructions"');
     expect(source).toContain("cameraMode && !videoUri");
     expect(source).toContain("styles.captureFooter");
     expect(source).toMatch(/\{!cameraMode \? \(\s*<Text style=\{\[styles\.attemptsText/);

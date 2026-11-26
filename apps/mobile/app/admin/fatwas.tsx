@@ -10,7 +10,7 @@ import { trpc } from "../../lib/trpc";
 import { useTheme } from "../../lib/theme";
 
 const tabs = [
-  ["pending", "بلا إسناد"], ["assigned", "مُسند"], ["answered", "بانتظار النشر"],
+  ["all", "الكل"], ["pending", "بلا إسناد"], ["assigned", "مُسند"], ["answered", "بانتظار النشر"],
   ["published", "منشور"], ["rejected", "مرفوض"],
 ] as const;
 const categories = [
@@ -19,6 +19,8 @@ const categories = [
   ["hajj", "حج"], ["taharah", "طهارة"], ["qiraat", "قراءات"], ["other", "أخرى"],
 ] as const;
 type Category = (typeof categories)[number][0];
+const STATUS_LABELS: Record<string, string> = { pending: "بلا إسناد", assigned: "عند المفتي", answered: "بانتظار النشر", published: "وصلت للسائل", rejected: "مرفوض" };
+const STATUS_TONES: Record<string, "gold" | "success" | "danger" | "muted" | "info" | "warning"> = { pending: "warning", assigned: "info", answered: "gold", published: "success", rejected: "danger" };
 type Mode = "assign" | "reject" | "review" | "category";
 
 /** "منذ 5 ساعات" up to two days, then whole days, with Arabic count agreement. */
@@ -33,7 +35,7 @@ export default function Fatwas() {
   const { colors } = useTheme();
   const notify = useAdminFeedback();
   const utils = trpc.useUtils();
-  const [tab, setTab] = useState<(typeof tabs)[number][0]>("pending");
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>("all");
   const [filters, setFilters] = useState({ priority: "", category: "", mufti: "" });
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -92,15 +94,18 @@ export default function Fatwas() {
   const filterCount = Object.values(filters).filter(Boolean).length;
   const muftiOptions = (people.data ?? []).map((m: any) => ({ value: String(m.teacherId), label: m.fullName }));
   const editedText = () => (active?.row.answer && answer !== active.row.answer.answerText ? answer.trim() : undefined);
+  // Each row acts by its own status, so the «الكل» list offers the same actions as the single-status tabs.
+  const rowStatus = (row: any): string => (row.status === "cancelled" ? "rejected" : String(row.status));
+  const reviewable = (row: any) => !!row.answer && (rowStatus(row) === "answered" || rowStatus(row) === "published");
   const rowActions = (row: any) => [
-    ...(tab === "pending" || tab === "assigned" ? [{ key: "assign", label: tab === "pending" ? "إسناد لمفتٍ" : "إعادة إسناد", icon: "send", onPress: () => open("assign", row) }] : []),
-    ...(tab === "answered" && row.answer ? [{ key: "review", label: "مراجعة الإجابة", icon: "edit", onPress: () => open("review", row) }] : []),
+    ...(rowStatus(row) === "pending" || rowStatus(row) === "assigned" ? [{ key: "assign", label: rowStatus(row) === "pending" ? "إسناد لمفتٍ" : "إعادة إسناد", icon: "send", onPress: () => open("assign", row) }] : []),
+    ...(reviewable(row) ? [{ key: "review", label: "عرض الإجابة ومراجعتها", icon: "edit", onPress: () => open("review", row) }] : []),
     { key: "category", label: "تغيير التصنيف", icon: "bookmark", onPress: () => open("category", row) },
-    ...(tab === "pending" ? [{ key: "reject", label: "رفض السؤال", icon: "x", danger: true, onPress: () => open("reject", row) }] : []),
+    ...(rowStatus(row) === "pending" || rowStatus(row) === "assigned" ? [{ key: "reject", label: "رفض السؤال", icon: "x", danger: true, onPress: () => open("reject", row) }] : []),
   ];
-  const primaryAction = (row: any) => (tab === "pending" || tab === "assigned"
-    ? <Button label={tab === "pending" ? "إسناد" : "إعادة إسناد"} variant="secondary" style={styles.primaryAction} onPress={() => open("assign", row)} />
-    : tab === "answered" && row.answer ? <Button label="مراجعة" variant="secondary" style={styles.primaryAction} onPress={() => open("review", row)} /> : null);
+  const primaryAction = (row: any) => (rowStatus(row) === "pending" || rowStatus(row) === "assigned"
+    ? <Button label={rowStatus(row) === "pending" ? "إسناد" : "إعادة إسناد"} variant="secondary" style={styles.primaryAction} onPress={() => open("assign", row)} />
+    : reviewable(row) ? <Button label="عرض الإجابة" variant="secondary" style={styles.primaryAction} onPress={() => open("review", row)} /> : null);
   const title = active?.mode === "assign" ? (active.row.muftiId ? "إعادة إسناد الفتوى" : "إسناد الفتوى لمفتٍ")
     : active?.mode === "reject" ? "رفض السؤال" : active?.mode === "review" ? "مراجعة إجابة المفتي" : "تغيير التصنيف";
 
@@ -114,8 +119,9 @@ export default function Fatwas() {
         : rows.map((r) => (
           <AdminRow key={r.id} title={r.questionText} subtitle={[r.studentName, r.categoryLabel, r.muftiName].filter(Boolean).join(" · ")}
             badges={<>
+              {tab === "all" ? <Badge label={STATUS_LABELS[rowStatus(r)] ?? rowStatus(r)} tone={STATUS_TONES[rowStatus(r)] ?? "muted"} /> : null}
               {r.priority === "urgent" ? <Badge label="عاجل" tone="danger" /> : null}
-              {r.hoursAgo != null ? <Badge label={`${ageLabel(r.hoursAgo)}${r.hoursAgo >= 48 && tab === "assigned" ? " · متجاوزة المهلة" : ""}`} tone={r.hoursAgo >= 48 && tab === "assigned" ? "danger" : "muted"} /> : null}
+              {r.hoursAgo != null ? <Badge label={`${ageLabel(r.hoursAgo)}${r.hoursAgo >= 48 && rowStatus(r) === "assigned" ? " · متجاوزة المهلة" : ""}`} tone={r.hoursAgo >= 48 && rowStatus(r) === "assigned" ? "danger" : "muted"} /> : null}
             </>}
             actions={<>{primaryAction(r)}<IconAction icon="ellipsis-horizontal" label={`خيارات السؤال`} onPress={() => setMenuFor(r)} /></>} />
         ))}
@@ -139,7 +145,7 @@ export default function Fatwas() {
             onPrimary={() => changeCategory.mutate({ questionId: active.row.id, category: category as Category })} />
         ) : active?.mode === "review" ? (
           <>
-            <SheetFooter onSecondary={requestClose} primaryLabel="نشر عام" disabled={answer.trim().length < 50} loading={review.isPending && review.variables?.action === "publish_public"}
+            <SheetFooter onSecondary={requestClose} primaryLabel="نشر عام" disabled={!answer.trim()} loading={review.isPending && review.variables?.action === "publish_public"}
               onPrimary={() => review.mutate({ answerId: active.row.answer.id, action: "publish_public", editedText: editedText(), notes: note.trim() || undefined })} />
             <SheetFooter secondaryLabel="رفض الإجابة" onSecondary={() => setConfirming("reject-answer")} primaryLabel="نشر خاص" loading={review.isPending && review.variables?.action === "publish_private"}
               onPrimary={() => review.mutate({ answerId: active.row.answer.id, action: "publish_private", editedText: editedText(), notes: note.trim() || undefined })} />
@@ -166,7 +172,7 @@ export default function Fatwas() {
         ) : null}
         {active?.mode === "review" ? <>
           {active.row.muftiName ? <Text style={[styles.meta, { color: colors.muted }]}>إجابة: {active.row.muftiName}</Text> : null}
-          <FormInput label="نص الإجابة" required multiline helper={`${answer.trim().length} حرفاً — 50 حرفاً على الأقل للنشر العام`} value={answer} onChangeText={setAnswer} />
+          <FormInput label="نص الإجابة" required multiline helper={`${answer.trim().length} حرفاً`} value={answer} onChangeText={setAnswer} />
           <FormInput label="ملاحظات داخلية" helper="لا تظهر للطالب" multiline value={note} onChangeText={setNote} />
         </> : null}
         {/* Confirmations live inside the sheet so iOS presents them above it. */}

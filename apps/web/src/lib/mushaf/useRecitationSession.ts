@@ -18,6 +18,7 @@ import type {
   HideMode,
   SessionMode,
 } from "@/lib/recitation-types";
+import { askTrainingConsentIfNeeded } from "@/lib/recitation-training-consent";
 
 export type RecitationPhase = "idle" | "setup" | "active" | "paused" | "result";
 
@@ -178,6 +179,7 @@ export function useRecitationSession() {
    * وضع العرض الفعلي هو ما يعيده الخادم (يفرض وضع الواجب في EDUCATIONAL).
    */
   const startSession = useCallback(async (request: RecitationStartRequest, requestedHideMode: HideMode) => {
+    await askTrainingConsentIfNeeded();
     const response = request.mode === "general"
       ? await startMut.mutateAsync({
           mode: "general",

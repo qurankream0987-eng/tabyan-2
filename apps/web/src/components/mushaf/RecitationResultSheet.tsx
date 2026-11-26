@@ -69,7 +69,7 @@ export default function RecitationResultSheet({
     { label: "المدة", value: formatDuration(durationSeconds) },
     ...(hasAi ? [
       { label: "الآيات", value: toArabicNum(aiSummary!.ayahsCovered) },
-      { label: "الكلمات", value: toArabicNum(aiSummary!.wordsHeard) },
+      { label: "كلمات قرأتها", value: toArabicNum(aiSummary!.wordsHeard) },
       { label: "الأخطاء", value: toArabicNum(aiSummary!.confirmedMistakes), tone: aiSummary!.confirmedMistakes ? "error" as const : undefined },
       { label: "صُحّحت", value: toArabicNum(aiSummary!.correctedMistakes) },
       { label: "التلميحات", value: toArabicNum(aiSummary!.peeks) },

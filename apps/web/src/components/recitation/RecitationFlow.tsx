@@ -20,6 +20,7 @@ import {
 import RecitationSession from "./RecitationSession";
 import RecitationResult from "./RecitationResult";
 import { normalizeDigits } from "@workspace/tabyan-domain/input-normalization";
+import { askTrainingConsentIfNeeded } from "@/lib/recitation-training-consent";
 
 /**
  * هذا المسار عام فقط: التسميع التعليمي يبدأ من واجب حدده المعلم
@@ -187,6 +188,7 @@ function SetupStep({
           startContext: { startVerseKey: `${surahId}:${startAyah}` },
           hideMode,
         };
+        await askTrainingConsentIfNeeded();
         const [{ sessionId }, ayahsData] = await Promise.all([
           startMut.mutateAsync(startInput),
           hideMode !== "full_hide"

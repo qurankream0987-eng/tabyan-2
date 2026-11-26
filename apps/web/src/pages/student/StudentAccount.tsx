@@ -125,6 +125,14 @@ export default function StudentAccount() {
       setBioOk(ok && !hasBiometricSession(biometricAccountId));
     });
   }, [biometricAccountId]);
+  const trainingConsent = trpc.student.recitationTrainingConsent.useQuery(undefined, { enabled: !DEMO });
+  const setTrainingConsent = trpc.student.setRecitationTrainingConsent.useMutation({
+    onSuccess: (result) => {
+      toast(result.consented ? "شكراً لك، ستُحفظ تسميعاتك لتحسين التسميع." : "تم الإيقاف، وستُحذف تسميعاتك المحفوظة خلال ساعة.", "success");
+      void utils.student.recitationTrainingConsent.invalidate();
+    },
+    onError: () => toast("تعذر حفظ الاختيار. حاول مرة أخرى.", "error"),
+  });
   const update = trpc.student.updateSettings.useMutation({
     onSuccess: () => { toast("حُفظت الإعدادات", "success"); utils.student.settings.invalidate(); },
     onError: (e) => {
@@ -298,9 +306,17 @@ export default function StudentAccount() {
           loading={!DEMO && update.isPending && pendingAyahNotification !== null}
           showStatus
         />
-        <Toggle label="حديث اليوم" desc="يومياً 12:00 ظهراً" checked={s?.hadithNotification ?? true} onChange={(v) => setSetting({ hadithNotification: v })} disabled={!DEMO && update.isPending} />
-        <Toggle label="درر ابن القيم" desc="يومياً 9:00 مساءً" checked={s?.ibnQayyimNotification ?? true} onChange={(v) => setSetting({ ibnQayyimNotification: v })} disabled={!DEMO && update.isPending} />
         <Toggle label="تقرير النشاط الأسبوعي" checked={s?.activityNotification ?? false} onChange={(v) => setSetting({ activityNotification: v })} disabled={!DEMO && update.isPending} />
+        {trainingConsent.data ? (
+          <Toggle
+            label="حفظ تسميعاتي لتحسين التسميع"
+            desc="يُحفظ صوت تسميعك لتدريب نظام التعرّف على التلاوة فقط. عند الإيقاف تُحذف تسجيلاتك خلال ساعة."
+            checked={trainingConsent.data.consented}
+            onChange={(v) => setTrainingConsent.mutate({ consented: v })}
+            disabled={setTrainingConsent.isPending}
+            loading={setTrainingConsent.isPending}
+          />
+        ) : null}
         <div className="border-t border-border mt-2 pt-3 grid grid-cols-2 gap-2">
           <div>
             <label className="font-readex text-xs font-bold block mb-1">جودة الفيديو</label>

@@ -132,9 +132,8 @@ describe("privacy disclosure safeguards", () => {
       (section) => section.id === "legal-status",
     );
     expect(legalStatus).toBeDefined();
-    expect(sectionCopy(legalStatus!)).toContain(
-      "تبيان ليست حاليًا شركة مسجلة ولا كيانًا قانونيًا مسجلًا. تُقدَّم الخدمة التعليمية تحت اسم تبيان، ولا تذكر هذه المسودة اسم شركة أو رقم تسجيل أو عنوانًا قانونيًا غير معتمد.",
-    );
+    // The operator is the company the owner named; its address alone does not settle the governing law.
+    expect(sectionCopy(legalStatus!).join(" ")).toContain("تُشغّل خدمة تبيان شركة tibyanquran LLC");
 
     const jurisdiction = legalStatus?.subsections?.find(
       (subsection) => subsection.id === "legal-jurisdiction",

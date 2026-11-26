@@ -30,7 +30,6 @@ const TYPE_SETTINGS: SettingRow[] = [
   { key: "achievements", label: "الإنجازات", hint: "الشهادات وإتمام المستويات", icon: "certificate" },
   { key: "announcements", label: "إعلانات الإدارة", hint: "التعميمات والأخبار", icon: "bell" },
   { key: "ayahOfDay", label: "آية اليوم", hint: "آية يومية للتدبر", icon: "quran" },
-  { key: "payments", label: "المدفوعات", hint: "الفواتير والاشتراكات", icon: "file-text" },
 ];
 
 const DND_SETTINGS: SettingRow[] = [

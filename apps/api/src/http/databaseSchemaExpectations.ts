@@ -55,4 +55,6 @@ export const expectedPublicTables = new Set([
   "recitation_assignments",
   "recitation_sessions",
   "placement_attempts",
+  "recitation_training_consents",
+  "push_devices",
 ]);

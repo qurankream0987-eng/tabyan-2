@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { recitationAudioObjectPath } from "@workspace/tabyan-trpc/recitation-contract";
+import { recitationAudioObjectPath, recitationTrainingObjectPath } from "@workspace/tabyan-trpc/recitation-contract";
 import { logger } from "../lib/logger";
 import { objectStorageService } from "../storage/objectStorageRuntime";
 
@@ -10,6 +10,20 @@ const MAX_RECORDING_SECONDS = 20 * 60;
 // A reconnect within this window continues the same recording file.
 const KEEP_LOCAL_COPY_MS = 30 * 60_000;
 const localCopyCleanups = new Map<string, NodeJS.Timeout>();
+// Shorter takes hold no usable recitation for training.
+const MIN_TRAINING_SECONDS = 3;
+
+export interface RecitationRecordingTargets {
+  /** An educational session: the teacher listens to it (kept by the assignment retention rules). */
+  teacherCopy: boolean;
+  /** The student consented to improving the model: keep a copy with a description beside it. */
+  training?: {
+    studentId: string;
+    metadata: Record<string, unknown>;
+    /** Asked again at upload time: a withdrawal during the session keeps nothing. */
+    stillConsented: () => Promise<boolean>;
+  };
+}
 
 /** 16-bit mono PCM wrapped in a WAV header. */
 export function pcm16ToWav(pcm: Buffer, sampleRate: number): Buffer {
@@ -31,9 +45,10 @@ export function pcm16ToWav(pcm: Buffer, sampleRate: number): Buffer {
 }
 
 /**
- * Keeps the student's audio of one educational session so the teacher can
- * listen to it. Chunks go to a local file (reconnects append to it); each
- * time a socket closes, the whole recording is uploaded as one WAV object.
+ * Keeps the student's audio of one session: for the teacher of an educational
+ * session, and for model training when the student consented. Chunks go to a
+ * local file (reconnects append to it); each time a socket closes, the whole
+ * recording is uploaded as one WAV object to each target.
  */
 export class RecitationAudioRecorder {
   private readonly file: string;
@@ -42,7 +57,11 @@ export class RecitationAudioRecorder {
   private pending: Promise<void>;
   private finished = false;
 
-  constructor(private readonly sessionId: string, private readonly sampleRate: number) {
+  constructor(
+    private readonly sessionId: string,
+    private readonly sampleRate: number,
+    private readonly targets: RecitationRecordingTargets = { teacherCopy: true },
+  ) {
     this.file = path.join(RECORDING_DIR, `${sessionId}.pcm`);
     this.maxBytes = MAX_RECORDING_SECONDS * sampleRate * 2;
     clearTimeout(localCopyCleanups.get(sessionId));
@@ -70,12 +89,22 @@ export class RecitationAudioRecorder {
     try {
       const pcm = await fs.readFile(this.file).catch(() => null);
       if (!pcm?.length) return;
-      await objectStorageService.putObjectEntity(
-        recitationAudioObjectPath(this.sessionId),
-        pcm16ToWav(pcm, this.sampleRate),
-        "audio/wav",
-      );
-      logger.info({ sessionId: this.sessionId, seconds: Math.round(pcm.length / (this.sampleRate * 2)) }, "recitation audio saved");
+      const wav = pcm16ToWav(pcm, this.sampleRate);
+      const seconds = pcm.length / (this.sampleRate * 2);
+      if (this.targets.teacherCopy) {
+        await objectStorageService.putObjectEntity(recitationAudioObjectPath(this.sessionId), wav, "audio/wav");
+      }
+      const training = this.targets.training;
+      if (training && seconds >= MIN_TRAINING_SECONDS && await training.stillConsented()) {
+        await objectStorageService.putObjectEntity(recitationTrainingObjectPath(training.studentId, this.sessionId, "wav"), wav, "audio/wav");
+        const description = { ...training.metadata, sessionId: this.sessionId, sampleRate: this.sampleRate, seconds: Math.round(seconds * 10) / 10, savedAt: new Date().toISOString() };
+        await objectStorageService.putObjectEntity(
+          recitationTrainingObjectPath(training.studentId, this.sessionId, "json"),
+          Buffer.from(JSON.stringify(description), "utf8"),
+          "application/json",
+        );
+      }
+      logger.info({ sessionId: this.sessionId, seconds: Math.round(seconds), teacherCopy: this.targets.teacherCopy, training: !!training }, "recitation audio saved");
     } catch (error) {
       logger.error({ err: error, sessionId: this.sessionId }, "recitation audio upload failed");
     } finally {

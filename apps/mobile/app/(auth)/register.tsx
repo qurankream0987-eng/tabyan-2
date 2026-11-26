@@ -1,5 +1,5 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useId, useMemo, useRef, useState } from "react";
+import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
   FlatList,
@@ -23,6 +23,8 @@ import { normalizeDigits } from "@workspace/tabyan-domain/input-normalization";
 import { userFacingErrorDetails } from "../../lib/user-facing-error";
 import { toast } from "../../lib/toast";
 import { detectCountry } from "../../lib/account/detect-country";
+import { openGoogleSignIn, takeGoogleCompletion } from "../../lib/account/google-sign-in";
+import { GoogleButton, OrDivider } from "../../components/auth/google-button";
 import { registrationProgress, studentRegistrationFlow } from "../../lib/account/registration-steps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -199,6 +201,10 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [email, setEmail] = useState("");
+  const [googleTicket, setGoogleTicket] = useState("");
+  // Google's name already has the three parts registration asks for: its step is skipped.
+  const [googleSkipName, setGoogleSkipName] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState("");
   const [locating, setLocating] = useState(false);
   const registrationFieldRefs = useRef<Partial<Record<StudentRegistrationField, TextInput | View | null>>>({});
@@ -207,7 +213,8 @@ export default function Register() {
   const confirmPasswordRef = useRef<TextInput | null>(null);
   const checkPhone = trpc.auth.checkPhone.useMutation();
   const completeProfile = trpc.auth.completeProfile.useMutation();
-  const busy = checkPhone.isPending || completeProfile.isPending;
+  const googleClient = trpc.auth.googleClient.useQuery();
+  const busy = checkPhone.isPending || completeProfile.isPending || googleBusy;
   const birthDate = dobY && dobM && dobD ? `${dobY}-${dobM.padStart(2, "0")}-${dobD.padStart(2, "0")}` : "";
   const age = useMemo(() => getStudentRegistrationAge(birthDate), [birthDate]);
   const phoneValidationError = phoneHasInvalidCharacters
@@ -223,11 +230,64 @@ export default function Register() {
     password,
     confirmPassword,
     email,
+    googleAccount: !!googleTicket,
   };
   const serverError = completeProfile.error ? userFacingErrorDetails(completeProfile.error, "تعذر إنشاء الحساب. حاول مرة أخرى.") : null;
   const visibleError = error || serverError?.message || "";
+
+  useFocusEffect(useCallback(() => {
+    const pending = takeGoogleCompletion();
+    if (!pending) return;
+    setGoogleTicket(pending.ticket);
+    const googleName = normalizedStudentRegistrationName(pending.fullName);
+    setFullName(googleName);
+    setEmail(pending.email);
+    // Google gives the name and a verified email; the password is not needed. A complete
+    // name goes straight to the birth date, a short one opens the name step to finish it.
+    const nameReady = !validateStudentRegistrationStep("name", {
+      fullName: googleName, birthDate: "", phoneError: null, inSchool: null, schoolStage: null,
+      schoolGrade: "", password: "", confirmPassword: "", email: pending.email, googleAccount: true,
+    });
+    setGoogleSkipName(nameReady);
+    setStep(nameReady ? "birthdate" : "name");
+    setError("");
+  }, []));
+
+  const continueWithGoogle = async () => {
+    const clientId = googleClient.data?.clientId;
+    if (!clientId) {
+      setError("دخول جوجل غير متاح الآن");
+      return;
+    }
+    setGoogleBusy(true);
+    setError("");
+    try {
+      const result = await openGoogleSignIn(clientId);
+      if (result.status === "cancelled") return;
+      if (result.status === "login") {
+        const role = result.role === "teacher" ? "teacher" : "student";
+        await signIn(result.token, role, result.name);
+        router.replace(role === "teacher" ? "/teacher" : "/student/home");
+        return;
+      }
+      if (result.status === "complete") {
+        setGoogleTicket(result.ticket);
+        setFullName(result.fullName);
+        setEmail(result.email);
+        setStep("name");
+        return;
+      }
+      setError(result.message);
+    } catch {
+      setError("تعذر الدخول بجوجل");
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
   // The web flow ends at a biometric (WebAuthn) step; there is no equivalent here without a native module, so registration ends at the email step.
-  const flow = studentRegistrationFlow(inSchool);
+  const flow = studentRegistrationFlow(inSchool, googleTicket ? { skipName: googleSkipName } : undefined);
+  // With Google the school step (out of school) or the grade step is the last one.
+  const finishLabel = completeProfile.isPending ? "جارٍ إنشاء الحساب…" : "إنشاء الحساب";
   const progress = step === "choice" ? null : registrationProgress(flow, step);
 
   const clearError = () => {
@@ -309,11 +369,13 @@ export default function Register() {
         inSchool: inSchool ?? undefined,
         schoolStage: inSchool ? stage ?? undefined : undefined,
         schoolGrade: inSchool ? grade : undefined,
-        password,
-        confirmPassword,
+        // A Google account signs in with Google: no Tabyan password is set for it.
+        password: googleTicket ? undefined : password,
+        confirmPassword: googleTicket ? undefined : confirmPassword,
         role: "student",
         rememberMe: true,
         email: email.trim() ? email.trim().toLowerCase() : undefined,
+        googleTicket: googleTicket || undefined,
       });
       await signIn(result.token, result.role, normalizedName);
       router.replace("/student/home");
@@ -370,7 +432,8 @@ export default function Register() {
       return;
     }
     if (step === "school") {
-      setStep(decision.nextStep!);
+      if (!decision.nextStep) { await submitRegistration(); return; }
+      setStep(decision.nextStep);
       return;
     }
     if (step === "level") {
@@ -378,7 +441,8 @@ export default function Register() {
       return;
     }
     if (step === "grade") {
-      setStep(decision.nextStep!);
+      if (!decision.nextStep) { await submitRegistration(); return; }
+      setStep(decision.nextStep);
       return;
     }
     if (step === "password") {
@@ -442,13 +506,24 @@ export default function Register() {
               >
                 <Text style={[styles.choiceButtonText, { color: colors.text }]}>التسجيل كطالب جديد</Text>
               </Pressable>
+              {googleClient.data?.clientId ? (
+                <>
+                  <OrDivider color={colors.muted} lineColor={colors.border} />
+                  <GoogleButton testID="student-choice-google" busy={googleBusy} disabled={busy} onPress={() => void continueWithGoogle()} />
+                </>
+              ) : null}
               {visibleError ? <Text style={[styles.error, { color: colors.danger, marginTop: 10 }]}>{visibleError}</Text> : null}
             </>
           ) : null}
 
           {step === "name" ? (
             <>
-              <StepHeader title="ما اسمك الكامل؟" subtitle="سيظهر اسمك لمعلمك وزملائك في الحلقة — اكتب ثلاثة أسماء، وكل اسم من حرفين فأكثر" />
+              <StepHeader
+                title="ما اسمك الكامل؟"
+                subtitle={googleTicket
+                  ? "جوجل أكد الحساب. كمّل البيانات المطلوبة، والحساب مش هيتفتح غير بعد الحفظ."
+                  : "سيظهر اسمك لمعلمك وزملائك في الحلقة — اكتب ثلاثة أسماء، وكل اسم من حرفين فأكثر"}
+              />
               <TextInput
                 ref={(ref) => { registrationFieldRefs.current.fullName = ref; }}
                 value={fullName}
@@ -583,7 +658,12 @@ export default function Register() {
                 clearErrorWhenStepIsValid("school", { inSchool: false });
               }} />
               {visibleError ? <Text style={[styles.error, { color: colors.danger }]}>{visibleError}</Text> : null}
-              <Button label="التالي" onPress={() => void next()} style={styles.fullButton} />
+              <Button
+                label={googleTicket && inSchool === false ? finishLabel : "التالي"}
+                onPress={() => void next()}
+                loading={googleTicket && inSchool === false ? completeProfile.isPending : false}
+                style={styles.fullButton}
+              />
             </>
           ) : null}
 
@@ -614,7 +694,7 @@ export default function Register() {
                 ))}
               </View>
               {visibleError ? <Text style={[styles.error, { color: colors.danger }]}>{visibleError}</Text> : null}
-              {actions("التالي")}
+              {googleTicket ? actions(finishLabel, next, completeProfile.isPending) : actions("التالي")}
             </>
           ) : null}
 
@@ -671,10 +751,14 @@ export default function Register() {
 
           {step === "email" ? (
             <>
-              <StepHeader title="البريد الإلكتروني (اختياري)" subtitle="لاستعادة حسابك واستلام التنبيهات — يمكنك الإكمال بدونه" />
+              <StepHeader
+                title={googleTicket ? "بريد حساب جوجل" : "البريد الإلكتروني (اختياري)"}
+                subtitle={googleTicket ? "البريد ده جاي من جوجل ومتأكد، ومش محتاج تغيّره" : "لاستعادة حسابك واستلام التنبيهات — يمكنك الإكمال بدونه"}
+              />
               <TextInput
                 ref={(ref) => { registrationFieldRefs.current.email = ref; }}
                 value={email}
+                editable={!googleTicket}
                 onChangeText={(value) => {
                   setEmail(value);
                   clearErrorWhenStepIsValid("email", { email: value });

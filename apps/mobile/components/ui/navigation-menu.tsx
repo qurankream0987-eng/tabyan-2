@@ -32,7 +32,7 @@ export const MENUS: Record<Role, MenuItem[]> = {
     { href: "/student/recordings", label: "حلقاتي المسجلة", icon: "video", section: "main" },
     { href: "/student/library", label: "مكتبتي", icon: "library", section: "main" },
     { href: "/student/fatwa", label: "فتاواي", icon: "scale", section: "main" },
-    { href: "/student/ijazat", label: "إجازاتي", icon: "certificate", section: "main" },
+    { href: "/student/certificates", label: "إجازاتي وشهاداتي", icon: "certificate", section: "main" },
     { href: "/student/account", label: "الإعدادات", icon: "settings", section: "secondary" },
     { href: "/student/notifications", label: "الإشعارات", icon: "bell", section: "secondary" },
     { href: "/support", label: "فريق دعم تبيان", icon: "help", section: "secondary" },

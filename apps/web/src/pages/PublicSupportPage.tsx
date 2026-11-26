@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { BookOpen, Check, ChevronDown, Copy, Headphones, Mail, MessageCircle, Phone, ShieldAlert } from "lucide-react";
 import { SUPPORT_CONTACT, SUPPORT_FAQS, SUPPORT_INTRO, SUPPORT_SAFETY_NOTICE } from "@workspace/tabyan-domain";
+import CompanyFooterInfo from "@/components/legal/CompanyFooterInfo";
 
 const supportMetaTitle = "فريق دعم تبيان | تبيان";
 const supportMetaDescription =
@@ -210,6 +211,7 @@ export default function PublicSupportPage() {
           <Link to="/privacy" className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">سياسة الخصوصية</Link>
           <Link to="/terms" className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">الشروط والأحكام</Link>
         </nav>
+        <CompanyFooterInfo className="mx-auto max-w-5xl px-4 pb-6 sm:px-6" />
       </footer>
     </div>
   );

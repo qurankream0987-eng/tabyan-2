@@ -1,7 +1,8 @@
 import type { Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { and, eq } from "drizzle-orm";
-import { db, recitationSessions } from "@workspace/db";
+import { db, recitationSessions, recitationTrainingConsents } from "@workspace/db";
+import { RECITATION_TRAINING_POLICY_VERSION } from "@workspace/tabyan-trpc/recitation-contract";
 import { createContext } from "@workspace/tabyan-trpc";
 import { logger } from "../lib/logger";
 import { RecitationAudioRecorder } from "./recitationAudioRecorder";
@@ -87,6 +88,20 @@ function liveTranscriptionEnabled(): boolean {
   return process.env.TABYAN_AI_ENABLED === "true"
     && process.env.TABYAN_AI_TRANSCRIPTION_ENABLED === "true"
     && process.env.TABYAN_AI_LIVE_TRACKING_ENABLED === "true";
+}
+
+/** Any failure to read the consent counts as no consent: nothing is kept for training. */
+async function studentConsentedToTraining(studentId: string): Promise<boolean> {
+  try {
+    const [row] = await db.select({ consented: recitationTrainingConsents.consented })
+      .from(recitationTrainingConsents)
+      .where(eq(recitationTrainingConsents.studentId, studentId))
+      .limit(1);
+    return row?.consented === true;
+  } catch (error) {
+    logger.warn({ err: error }, "recitation training consent could not be read");
+    return false;
+  }
 }
 
 function send(ws: WebSocket, message: unknown) {
@@ -690,6 +705,11 @@ export function attachRecitationRealtime(server: Server) {
                 startWordPosition: recitationSessions.startWordPosition,
                 expectedRange: recitationSessions.expectedRange,
                 assignmentId: recitationSessions.assignmentId,
+                surahId: recitationSessions.surahId,
+                startAyah: recitationSessions.startAyah,
+                endAyah: recitationSessions.endAyah,
+                startPage: recitationSessions.startPage,
+                hideMode: recitationSessions.hideMode,
               })
               .from(recitationSessions)
               .where(and(
@@ -703,6 +723,9 @@ export function attachRecitationRealtime(server: Server) {
               closeGatewaySocket("session_forbidden");
               return;
             }
+            // Checked on every connect, so a withdrawal stops the next reconnect from recording.
+            const studentId = ctx.user.id;
+            const trainingConsent = await studentConsentedToTraining(studentId);
             if (closed || ws.readyState !== WebSocket.OPEN) return;
             // Reconnecting must not reset a logical session's wall-clock cap.
             sessionDeadlineAt = Math.min(sessionDeadlineAt, session.startedAt.getTime() + RECITATION_MAX_CONNECTION_MS);
@@ -743,9 +766,31 @@ export function attachRecitationRealtime(server: Server) {
                closeGatewaySocket("provider_not_configured");
                return;
              }
-             if (session.assignmentId) {
+             if (session.assignmentId || trainingConsent) {
                // Same rate the client is told to send in the ready message.
-               recorder = new RecitationAudioRecorder(session.id, providerInputSampleRateHz(selected));
+               recorder = new RecitationAudioRecorder(session.id, providerInputSampleRateHz(selected), {
+                 teacherCopy: !!session.assignmentId,
+                 training: trainingConsent
+                   ? {
+                       studentId,
+                       stillConsented: () => studentConsentedToTraining(studentId),
+                       metadata: {
+                         policyVersion: RECITATION_TRAINING_POLICY_VERSION,
+                         provider: selected,
+                         mode: session.mode,
+                         assignmentId: session.assignmentId,
+                         surahId: session.surahId,
+                         startAyah: session.startAyah,
+                         endAyah: session.endAyah,
+                         startPage: session.startPage,
+                         startVerseKey: session.startVerseKey,
+                         expectedRange: session.expectedRange,
+                         hideMode: session.hideMode,
+                         startedAt: session.startedAt.toISOString(),
+                       },
+                     }
+                   : undefined,
+               });
              }
               if (selected === "nvidia") connectNvidia();
              else if (selected === "speechmatics") connectSpeechmatics();

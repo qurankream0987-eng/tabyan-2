@@ -86,13 +86,12 @@ export default function Evaluate() {
             <ScoreSlider label="الأداء" max={10} value={commitment} onChange={setCommitment} />
             <Text style={[styles.sectionLabel, { color: colors.text }]}>التوصية</Text>
             <View style={styles.recommendations}>
-              {([["promote", "ترشيح للترقية"], ["keep", "الاستمرار"], ["review", "يحتاج مراجعة"]] as const).map(([key, label]) => (
+              {([["keep", "الاستمرار"], ["review", "يحتاج مراجعة"]] as const).map(([key, label]) => (
                 <Pressable key={key} onPress={() => setRecommendation(key)} style={[styles.recommendation, { backgroundColor: recommendation === key ? colors.primary : colors.input, borderColor: recommendation === key ? colors.primary : colors.border }]}>
                   <Text style={{ color: recommendation === key ? colors.primaryText : colors.text, fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 11 }}>{label}</Text>
                 </Pressable>
               ))}
             </View>
-            <Text style={[styles.recommendationHint, { color: colors.muted }]}>التوصية لا تُرقّي الطالب — القرار النهائي للإدارة</Text>
             <Text style={[styles.sectionLabel, { color: colors.text }]}>ملاحظات للطالب</Text>
             <TextInput value={notes} onChangeText={setNotes} maxLength={500} multiline placeholder="نقاط القوة وما يحتاج تحسينًا…" placeholderTextColor={colors.muted} style={[styles.input, styles.textarea, { color: colors.text, borderColor: colors.border, backgroundColor: colors.input }]} textAlign="right" />
             <Text style={[styles.counter, { color: colors.muted }]}>{notes.length}/500</Text>
@@ -112,7 +111,6 @@ const styles = StyleSheet.create({
   total: { flexDirection: "row-reverse", alignItems: "baseline", alignSelf: "center", gap: 6, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 20, marginTop: 14 },
   totalValue: { fontFamily: "Amiri_700Bold", fontSize: 30, lineHeight: 40 },
   totalLabel: { fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 12 },
-  recommendationHint: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 10, textAlign: "right", marginTop: -4, marginBottom: 10 },
   sliderBlock: { marginBottom: 19 },
   sliderLabelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 8 },
   sliderLabel: { fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 13 },

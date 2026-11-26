@@ -278,7 +278,8 @@ export const teacherRouter = createRouter({
       if (s.status === "cancelled" || s.status === "no_show") {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يمكن تقييم حلقة أُلغيت أو لم يحضرها الطالب" });
       }
-      if (s.scheduledAt && new Date(s.scheduledAt).getTime() > Date.now()) {
+      // A session held early and ended is completed even though its slot is still ahead.
+      if (s.status !== "completed" && s.scheduledAt && new Date(s.scheduledAt).getTime() > Date.now()) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "لا يمكن تقييم الحلقة قبل موعدها" });
       }
       const total = input.hifzScore + input.revisionScore + input.tajweedScore + input.commitmentScore;
@@ -435,13 +436,14 @@ export const teacherRouter = createRouter({
     }).from(fatwaQuestions).innerJoin(users, eq(fatwaQuestions.studentId, users.id))
       .leftJoin(fatwaAnswers, eq(fatwaAnswers.questionId, fatwaQuestions.id))
       .where(eq(fatwaQuestions.muftiId, ctx.user.id)).orderBy(desc(fatwaQuestions.createdAt)).limit(50);
-    const hours = (d: Date | null) => d ? Math.floor((Date.now() - new Date(d).getTime()) / 3600000) : 0;
+    const hours = (d: Date | null) => d ? Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 3600000)) : 0;
     return { isMufti: true, items: rows.map((r) => ({ ...r, hoursAgo: hours(r.assignedAt ?? r.createdAt) })) };
   }),
 
   answerFatwa: approvedTeacherProcedure
     .input(z.object({
-      questionId: z.string(), answerText: z.string().min(50).max(2000),
+      // A fatwa may be short: any non-empty answer is accepted.
+      questionId: z.string(), answerText: z.string().trim().min(1, "اكتب الإجابة").max(2000),
       referenceText: z.string().max(500).optional(),
       audioUrl: z.string().optional(), audioDurationSeconds: z.number().max(600).optional(),
     }))
@@ -451,12 +453,21 @@ export const teacherRouter = createRouter({
       const [q] = await db.select().from(fatwaQuestions).where(eq(fatwaQuestions.id, input.questionId)).limit(1);
       if (!q || q.muftiId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
       await requireOwnedPrivateMediaPath(ctx.user.id, input.audioUrl);
-      await db.insert(fatwaAnswers).values({
-        id: crypto.randomUUID(), questionId: input.questionId, muftiId: ctx.user.id,
-        answerText: input.answerText, referenceText: input.referenceText,
-        audioUrl: input.audioUrl ?? null, audioDurationSeconds: input.audioDurationSeconds,
+      // An approved mufti's answer reaches the asker at once (privately); the admin still sees every fatwa.
+      const answerValues = {
+        muftiId: ctx.user.id, answerText: input.answerText, referenceText: input.referenceText ?? null,
+        audioUrl: input.audioUrl ?? null, audioDurationSeconds: input.audioDurationSeconds ?? null,
+        status: "published_private" as const, reviewedAt: new Date(), reviewedBy: null, reviewNotes: null,
+      };
+      // Answering again (after the admin rejected an answer) replaces the earlier one.
+      const [earlier] = await db.select({ id: fatwaAnswers.id }).from(fatwaAnswers).where(eq(fatwaAnswers.questionId, input.questionId)).limit(1);
+      if (earlier) await db.update(fatwaAnswers).set(answerValues).where(eq(fatwaAnswers.id, earlier.id));
+      else await db.insert(fatwaAnswers).values({ id: crypto.randomUUID(), questionId: input.questionId, ...answerValues });
+      await db.update(fatwaQuestions).set({ status: "published" }).where(eq(fatwaQuestions.id, input.questionId));
+      await db.insert(notifications).values({
+        id: crypto.randomUUID(), userId: q.studentId, title: "وصلت إجابة سؤالك ✅",
+        body: "أجاب المفتي عن سؤالك، ويمكنك قراءتها الآن.", type: "fatwa",
       });
-      await db.update(fatwaQuestions).set({ status: "answered" }).where(eq(fatwaQuestions.id, input.questionId));
       return { ok: true };
     }),
 

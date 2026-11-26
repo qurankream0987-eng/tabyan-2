@@ -19,9 +19,9 @@ type Q = {
   studentName: string; muftiName: string | null; hoursAgo: number; muftiId: string | null;
   answer: { id: string; answerText: string; audioUrl: string; status: string; audioDurationSeconds: number | null } | null;
 };
-const TABS = [["pending", "بلا إسناد"], ["assigned", "مُسند"], ["answered", "بانتظار نشر"], ["published", "منشور"], ["rejected", "مرفوض"]] as const;
+const TABS = [["all", "الكل"], ["pending", "بلا إسناد"], ["assigned", "مُسند"], ["answered", "بانتظار نشر"], ["published", "منشور"], ["rejected", "مرفوض"]] as const;
 const REJECT_REASON_MIN = 5; // admin.fatwaRejectQuestion: reason.min(5)
-const PUBLIC_ANSWER_MIN = 50;
+const PUBLIC_ANSWER_MIN = 1;
 type Filters = { priority: string; category: string; mufti: string };
 const EMPTY_FILTERS: Filters = { priority: "", category: "", mufti: "" };
 
@@ -30,7 +30,7 @@ export default function AdminFatwas() {
   const utils = trpc.useUtils();
   const DEMO = authStore.isDemo;
   const blocked = () => toast("وضع العرض التجريبي — هذا الإجراء يتطلب تشغيل الخادم", "info");
-  const [tab, setTab] = useState<(typeof TABS)[number][0]>("pending");
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>("all");
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const q = trpc.admin.fatwaInbox.useQuery({
@@ -41,7 +41,7 @@ export default function AdminFatwas() {
     query: search.trim() || undefined,
   }, { enabled: !DEMO });
   const muftis = trpc.admin.muftisList.useQuery(undefined, { enabled: !DEMO });
-  const data: Q[] | undefined = DEMO ? (DEMO_FATWA_INBOX[tab] as Q[]) : (q.data as Q[] | undefined);
+  const data: Q[] | undefined = DEMO ? ((tab === "all" ? Object.values(DEMO_FATWA_INBOX).flat() : DEMO_FATWA_INBOX[tab]) as Q[]) : (q.data as Q[] | undefined);
   const isLoading = !DEMO && q.isLoading;
   const muftisData = DEMO ? DEMO_MUFTIS : (muftis.data ?? []);
   // A question goes only to a mufti assigned to its category; the others would be refused.
@@ -174,7 +174,7 @@ export default function AdminFatwas() {
               <div className="font-readex text-xs text-muted-foreground">السؤال — {review.studentName}</div>
               <p className="font-readex text-sm mt-1">{review.questionText}</p>
             </div>
-            <TextAreaField label="الإجابة" helper={`يمكنك تحريرها قبل النشر — ${editedText.trim().length} حرفاً (${PUBLIC_ANSWER_MIN} على الأقل للنشر العام)`} rows={8} maxLength={2000}
+            <TextAreaField label="الإجابة" helper={`يمكنك تحريرها قبل النشر — ${editedText.trim().length} حرفاً`} rows={8} maxLength={2000}
               value={editedText} onChange={(e) => setEditedText(e.target.value)} />
             <AudioPlayerBar src={review.answer.audioUrl} duration={review.answer.audioDurationSeconds ?? undefined} />
             <TextField label="ملاحظات داخلية" helper="اختياري — لا تظهر للطالب" value={notes} onChange={(e) => setNotes(e.target.value)} />

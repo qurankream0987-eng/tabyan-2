@@ -65,9 +65,8 @@ export default function Evaluate() {
 
         <div>
           <label className="font-readex text-sm font-bold block mb-2">التوصية</label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {([
-              ["promote", "ترشيح للترقية", "trending-up"],
               ["keep", "الاستمرار", "check-circle"],
               ["review", "يحتاج مراجعة", "refresh"],
             ] as const).map(([k, l, ic]) => (
@@ -78,7 +77,6 @@ export default function Evaluate() {
               </button>
             ))}
           </div>
-          <p className="text-[10px] text-muted-foreground font-readex mt-1">التوصية لا تُرقّي الطالب — القرار النهائي للمشرف</p>
         </div>
 
         <div>

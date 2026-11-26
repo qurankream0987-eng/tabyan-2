@@ -115,6 +115,8 @@ export const students = pgTable("students", {
   placementTestStatus: varchar("placement_test_status", { length: 20 }).$type<"pending" | "approved" | "rejected">().notNull().default("pending"),
   placementTestVideoUrl: varchar("placement_test_video_url", { length: 500 }),
   placementPathType: varchar("placement_path_type", { length: 30 }).$type<"quran" | "tajweed_correction">(),
+  // The level the student chose before recording (any path), shown to the reviewing admin.
+  placementRequestedLevelId: integer("placement_requested_level_id"),
   // اختيار الطالب لمنظومة تحفة الأطفال: null = لم يُسأل/لم يُكمل الاختبار
   wantsTuhfa: boolean("wants_tuhfa"),
   // عدادات خادمية لمحاولات اختبار القبول — لا تعتمد على تخزين المتصفح
@@ -540,8 +542,22 @@ export const notifications = pgTable("notifications", {
   payload: jsonb("payload"),
   /** مرفقات الإشعار: Array<{ name, kind: "pdf"|"audio"|"file", url? }> */
   attachments: jsonb("attachments"),
+  /** Phone delivery: null = waiting for the push dispatcher; then "sent", "skipped" or "failed". */
+  pushState: varchar("push_state", { length: 12 }).$type<"sent" | "skipped" | "failed">(),
   createdAt: createdAt(),
 }, (t) => [index("idx_notif_user").on(t.userId)]);
+
+/** A phone that receives push notifications (Firebase Cloud Messaging token) for a signed-in user. */
+export const pushDevices = pgTable("push_devices", {
+  token: varchar("token", { length: 512 }).primaryKey(),
+  userId: varchar("user_id", { length: 36 }).notNull().references(() => users.id, { onDelete: "cascade" }),
+  platform: varchar("platform", { length: 10 }).$type<"android" | "ios" | "web">().notNull(),
+  /** sha256 of the session that registered it: signing out of that session removes the device. */
+  sessionHash: varchar("session_hash", { length: 64 }),
+  lastError: varchar("last_error", { length: 120 }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [index("idx_push_devices_user").on(t.userId)]);
 
 export const notificationSettings = pgTable("notification_settings", {
   id: id(),
@@ -568,8 +584,13 @@ export const adminNotificationsSent = pgTable("admin_notifications_sent", {
   adminId: varchar("admin_id", { length: 36 }).references(() => users.id, { onDelete: "set null" }),
   title: varchar("title", { length: 200 }).notNull(),
   body: text("body"),
-  audienceType: varchar("audience_type", { length: 20 }).$type<"all_students" | "all_teachers" | "specific_level" | "specific_user">().notNull(),
+  audienceType: varchar("audience_type", { length: 20 }).$type<"all_users" | "all_students" | "all_teachers" | "specific_level" | "specific_user" | "specific_users">().notNull(),
   audienceTarget: varchar("audience_target", { length: 36 }),
+  /** The chosen users when the audience is "specific_users". */
+  audienceUserIds: jsonb("audience_user_ids").$type<string[]>(),
+  /** When the notifications were created for the audience; null while a scheduled send waits. */
+  dispatchedAt: timestamp("dispatched_at"),
+  recipientsCount: integer("recipients_count"),
   notificationType: varchar("notification_type", { length: 50 }).notNull().default("general"),
   isRecurring: boolean("is_recurring").notNull().default(false),
   recurrencePattern: varchar("recurrence_pattern", { length: 50 }),
@@ -678,6 +699,20 @@ export const studentSettings = pgTable("student_settings", {
   videoQuality: varchar("video_quality", { length: 20 }).notNull().default("720p"),
   language: varchar("language", { length: 10 }).notNull().default("ar"),
   updatedAt: updatedAt(),
+});
+
+/**
+ * موافقة الطالب (أو وليّه) على حفظ تسجيلات تسميعه لتحسين نموذج التعرّف على التلاوة.
+ * لا صف = لم يُسأل بعد. السحب يُبقي الصف بـ consented=false.
+ * بلا مفتاح أجنبي عمداً: يبقى الصف بعد حذف الحساب لتعرف مهمة الخادم الدورية مجلد
+ * التسجيلات الذي تحذفه، ثم تحذف الصف. purgedAt = آخر حذف تمّ للمجلد؛ يُصفَّر عند تغيير القرار.
+ */
+export const recitationTrainingConsents = pgTable("recitation_training_consents", {
+  studentId: varchar("student_id", { length: 36 }).primaryKey(),
+  consented: boolean("consented").notNull(),
+  policyVersion: integer("policy_version").notNull().default(1),
+  decidedAt: timestamp("decided_at").notNull().defaultNow(),
+  purgedAt: timestamp("purged_at"),
 });
 
 // ---------- Sharia curriculum ----------

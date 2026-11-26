@@ -75,9 +75,11 @@ describe("Supervision Web/Mobile contract coverage (not device acceptance)", () 
     }
   });
 
-  it("does not require a Mobile-only timestamp for Web's recurring notifications", () => {
+  it("schedules notifications the same optional way on Web and Mobile", () => {
     const source = mobile("admin/notifications");
-    expect(source).not.toContain("scheduledAt");
+    // "Now" sends no time on either; a chosen time is sent as scheduledAt.
+    expect(source).toContain("scheduledAt: scheduledTime(sendWhen)");
+    expect(web("AdminNotifications")).toContain("scheduledAt: scheduled ? new Date(scheduledAt).toISOString() : undefined");
     expect(source).toContain("title.trim().length < 3");
     expect(source).toContain("recurrencePattern: recurring ? pattern : undefined");
   });

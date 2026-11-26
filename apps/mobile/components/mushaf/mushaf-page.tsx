@@ -1,8 +1,8 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { Image, StyleSheet, Text, View, type NativeSyntheticEvent, type TextLayoutEventData } from "react-native";
+import { Image, Platform, StyleSheet, Text, View, type NativeSyntheticEvent, type TextLayoutEventData } from "react-native";
 import { SURAHS } from "@workspace/tabyan-domain/quran-surahs";
 import { vocalizedSurahTitle } from "@workspace/tabyan-domain/quran-surah-names";
-import { buildPageLines, type LineWord, type MushafPageData } from "@workspace/tabyan-domain/mushaf-page-data";
+import { buildPageLines, type LineWord, type MushafLineModel, type MushafPageData } from "@workspace/tabyan-domain/mushaf-page-data";
 import { BASMALA_FONT_PAGE, BASMALA_GLYPHS, computePageLayout, LINE_COUNT, maxFontSizeFor, QCF_WORD_GAP, type PageVariant } from "@workspace/tabyan-domain/mushaf-page-layout";
 import { ensurePageFont, pageFontFamily } from "../../lib/mushaf/mushaf-assets";
 import { JUZ_LIST } from "../../lib/mushaf/juz";
@@ -71,6 +71,8 @@ export interface MushafRecitationState {
   revealedKeys: ReadonlySet<string>;
   /** Words outside the range keep the page's own ink instead of fading: the whole page reads as printed. */
   plainOutside?: boolean;
+  /** Keep the other surahs on the page (reading from anywhere may go on into the next surah). */
+  showOtherSurahs?: boolean;
 }
 
 /** Same modes as the web reader; the server stores the chosen one with the session. */
@@ -222,6 +224,33 @@ function MushafPage({
   // A full-bleed paper keeps its height, so the page number stays in the bottom margin.
   const shownPaperH = spread > 1 && !fillHeight ? layout.blockTop * 2 + (layout.blockBottom - layout.blockTop) * spread : paperH;
 
+  // While reciting, only the surah(s) of the range are drawn: the end of a surah does not show
+  // the next one's title, basmala and opening lines (nor a beginning, the previous one's end).
+  const rangeSurahs = useMemo(() => {
+    if (!recitation || recitation.showOtherSurahs || recitation.rangeKeys.size === 0) return null;
+    return new Set([...recitation.rangeKeys].map((key) => Number(key.split(":")[0])));
+  }, [recitation]);
+  const lineSurah = (line: MushafLineModel): number | undefined => {
+    if (line.kind === "surah-header") return line.surahNumber;
+    if (line.kind === "words") return line.words?.[0]?.chapter;
+    // A basmala belongs to the title above it or, opening a page, to the verses below it.
+    const header = lines.find((other) => other.kind === "surah-header" && other.line === line.line - 1);
+    return header?.surahNumber ?? lines.find((other) => other.kind === "words" && other.line > line.line)?.words?.[0]?.chapter;
+  };
+  // The margin names the surah being recited, not the page's last one.
+  const marginSurah = rangeSurahs
+    ? [...data.v].reverse().find((verse) => rangeSurahs.has(verse.c))?.c ?? titleSurah
+    : titleSurah;
+  const outsideRange = (line: MushafLineModel) => {
+    if (!rangeSurahs) return false;
+    const surah = lineSurah(line);
+    return surah !== undefined && !rangeSurahs.has(surah);
+  };
+
+  // Android ends a line's box at the font's ascent and clips what rises above it: the harakat
+  // over a shadda, the pause marks, the madd. A line box as tall as its row leaves them room.
+  const lineBox = Platform.OS === "android" ? { lineHeight: Math.max(wordRowH, fontSize * 1.6) } : null;
+
   const drawn = fontSize > 0;
   useEffect(() => {
     if (drawn) onReady?.(data.p);
@@ -243,7 +272,7 @@ function MushafPage({
           <View style={[styles.marginRow, { top: 0, height: marginH }]} pointerEvents="none">
             <Text allowFontScaling={false} style={[styles.marginText, { fontSize: marginFont }]} numberOfLines={1}>{JUZ_LIST[data.j - 1]?.name ?? ""}</Text>
             <Text allowFontScaling={false} style={[styles.marginText, { fontSize: marginFont }]} numberOfLines={1}>
-              {titleSurah ? vocalizedSurahTitle(titleSurah, SURAHS[titleSurah - 1]?.name ?? "") : ""}
+              {marginSurah ? vocalizedSurahTitle(marginSurah, SURAHS[marginSurah - 1]?.name ?? "") : ""}
             </Text>
           </View>
           <View style={[styles.marginRow, styles.marginFooter, { bottom: 0, height: marginH }]} pointerEvents="none">
@@ -268,6 +297,7 @@ function MushafPage({
         </View>
       ) : null}
       {fontSize > 0 ? lines.map((line) => {
+        if (outsideRange(line)) return null;
         const top = marginH + rowTop(line.line);
         if (line.kind === "surah-header") {
           return (
@@ -281,7 +311,7 @@ function MushafPage({
             <View key={`b-${line.line}`} style={[styles.row, { top, height: wordRowH }]}>
               {basmalaReady ? (
                 // The printed basmala: 1:1 in the page-1 QCF font, at the size of the page's lines.
-                <Text allowFontScaling={false} style={[styles.wordLine, styles.basmalaLine, { fontFamily: pageFontFamily(BASMALA_FONT_PAGE), fontSize }, styles.boldInk]}>
+                <Text allowFontScaling={false} style={[styles.wordLine, styles.basmalaLine, { fontFamily: pageFontFamily(BASMALA_FONT_PAGE), fontSize }, lineBox, styles.boldInk]}>
                   {BASMALA_GLYPHS.map((glyph, index) => [
                     index > 0 ? <Text key={`g${index}`} style={{ fontSize: fontSize * QCF_WORD_GAP }}> </Text> : null,
                     <Text key={glyph}>{glyph}</Text>,
@@ -297,7 +327,7 @@ function MushafPage({
         }
         return (
           <View key={`l-${line.line}`} style={[styles.row, { top, height: wordRowH }]}>
-            <Text allowFontScaling={false} style={[styles.wordLine, { fontFamily: family, fontSize }, recitation ? null : styles.boldInk]}>
+            <Text allowFontScaling={false} style={[styles.wordLine, { fontFamily: family, fontSize }, lineBox, recitation ? null : styles.boldInk]}>
               {line.words!.map((word, index) => [
                 // A narrower gap than the font's space, as on the printed page (QCF_WORD_GAP).
                 index > 0 ? <Text key={`g${index}`} style={{ fontSize: fontSize * QCF_WORD_GAP }}> </Text> : null,

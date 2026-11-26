@@ -5,6 +5,7 @@ import { VideoPlayerStatus, VideoView, useVideoPlayer, type VideoSource } from "
 import { Button, Card, EmptyState, ErrorState, Icon } from "../ui";
 import { useTheme } from "../../lib/theme";
 import { userFacingErrorMessage } from "../../lib/user-facing-error";
+import { saveLocalFileToDevice } from "../../lib/media/save-to-device";
 import { useAuth } from "../../lib/auth";
 import { apiOrigin } from "../../lib/trpc";
 import {
@@ -506,6 +507,7 @@ export function LibraryMediaPlayer({
       onDiagnosticEvent={onDiagnosticEvent}
       onTimeUpdate={onTimeUpdate}
       initialPositionSeconds={initialPositionSeconds}
+      downloadUri={privateVideoPreparation && cachedSource?.uri?.startsWith("file://") ? cachedSource.uri : undefined}
     />
   );
 }
@@ -940,9 +942,12 @@ function PlayableMedia({
   onDiagnosticEvent,
   onTimeUpdate,
   initialPositionSeconds,
+  downloadUri,
 }: {
   source: VideoSource;
   contentType: "audio" | "video";
+  /** A local copy that may be saved to the device (the admin's placement review). */
+  downloadUri?: string;
   onRetry: () => void;
   onPlaybackError: (code: string) => void;
   diagnosticCode: string | null;
@@ -957,6 +962,28 @@ function PlayableMedia({
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState<VideoPlayerStatus>("loading");
+  // Fullscreen belongs to the view, not the player.
+  const viewRef = useRef<{ enterFullscreen?: () => Promise<void> } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveNote, setSaveNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const saveCopy = async () => {
+    if (!downloadUri || saving) return;
+    setSaving(true);
+    setSaveNote(null);
+    try {
+      const saved = await saveLocalFileToDevice(downloadUri, `tabyan-video-${new Date().toISOString().slice(0, 10)}-${Date.now().toString(36).slice(-4)}`);
+      setSaveNote(saved
+        ? { tone: "ok", text: "تم حفظ المقطع في معرض الصور على جهازك." }
+        : { tone: "error", text: "لم يتم الحفظ: اسمح للتطبيق بحفظ الفيديو في معرض الصور." });
+    } catch (saveError) {
+      console.warn("[library-media-player] save failed", saveError);
+      // The device's reason, shortened, so a failure reported from the field can be traced.
+      const reason = saveError instanceof Error ? saveError.message.slice(0, 120) : "";
+      setSaveNote({ tone: "error", text: `تعذر حفظ المقطع. حاول مرة أخرى.${reason ? `\n(${reason})` : ""}` });
+    } finally {
+      setSaving(false);
+    }
+  };
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = false;
     instance.timeUpdateEventInterval = 1;
@@ -999,16 +1026,6 @@ function PlayableMedia({
     setPlaying(isPlaying);
   });
 
-  const togglePlayback = () => {
-    if (player.playing) {
-      player.pause();
-      setPlaying(false);
-    } else {
-      player.play();
-      setPlaying(true);
-    }
-  };
-
   return (
     <Card style={styles.card}>
       <Text style={[styles.heading, { color: colors.text }]}>{contentType === "audio" ? "مشغل الصوت" : "مشغل الفيديو"}</Text>
@@ -1023,6 +1040,7 @@ function PlayableMedia({
         <>
           <View style={[styles.mediaFrame, { backgroundColor: colors.background }]}>
             <NativeVideoView
+              ref={viewRef}
               player={player}
               style={contentType === "audio" ? styles.audioView : styles.videoView}
               nativeControls
@@ -1036,19 +1054,14 @@ function PlayableMedia({
               </View>
             ) : null}
           </View>
-          <View style={styles.controls}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={playing ? "إيقاف مؤقت" : "تشغيل"}
-              onPress={togglePlayback}
-              style={[styles.playButton, { backgroundColor: colors.primary }]}
-            >
-              <Icon name={playing ? "pause" : "play"} size={18} color={colors.primaryText} />
-            </Pressable>
-            <Text style={[styles.time, { color: colors.muted }]}>{formatTime(currentTime)} / {formatTime(duration)}</Text>
-            <Text style={[styles.hint, { color: colors.muted }]}>استخدم شريط المشغل للتقديم أو الرجوع</Text>
-          </View>
-          {contentType === "video" ? <Button label="ملء الشاشة" icon="maximize" variant="secondary" onPress={() => { try { (player as any).enterFullscreen?.(); } catch { /* native controls remain available */ } }} /> : null}
+          {/* The player's own controls play, pause and seek; these add fullscreen and saving a copy. */}
+          {contentType === "video" ? (
+            <View style={styles.actions}>
+              <Button label="ملء الشاشة" icon="maximize" variant="secondary" style={styles.action} onPress={() => { void viewRef.current?.enterFullscreen?.().catch(() => undefined); }} />
+              {downloadUri ? <Button label={saving ? "جارٍ الحفظ…" : "تنزيل المقطع"} icon="download" variant="secondary" loading={saving} disabled={saving} style={styles.action} onPress={() => void saveCopy()} /> : null}
+            </View>
+          ) : null}
+          {saveNote ? <Text style={[styles.saveNote, { color: saveNote.tone === "ok" ? colors.success : colors.danger }]}>{saveNote.text}</Text> : null}
         </>
       )}
     </Card>
@@ -1070,6 +1083,9 @@ const styles = StyleSheet.create({
   loadingText: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 11 },
   recovery: { minHeight: 180, alignItems: "center", justifyContent: "center", gap: 10 },
   controls: { flexDirection: "row-reverse", alignItems: "center", gap: 9, marginTop: 10, flexWrap: "wrap" },
+  actions: { flexDirection: "row-reverse", gap: 8, marginTop: 10 },
+  action: { flex: 1 },
+  saveNote: { fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 12, textAlign: "right", marginTop: 8 },
   playButton: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   time: { fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 11 },
   hint: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 10, flex: 1, textAlign: "right" },

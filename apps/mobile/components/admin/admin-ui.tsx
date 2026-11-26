@@ -215,6 +215,17 @@ export function SheetFooter({ primaryLabel, onPrimary, loading = false, disabled
  * Specific destructive confirmation: names the item and its impact.
  * The confirm button shows its own loading state and cannot be pressed twice.
  */
+/**
+ * When a confirmation last opened or closed. On a phone, the tap that closes one can also land on
+ * the button behind it (an admin's «قبول» once opened «رفض» underneath), so for a moment after,
+ * buttons that open a confirmation ignore taps, and so do the dialog's own buttons right after it opens.
+ */
+let confirmChangedAt = 0;
+const CONFIRM_SETTLE_MS = 700;
+export function confirmJustChanged(): boolean {
+  return Date.now() - confirmChangedAt < CONFIRM_SETTLE_MS;
+}
+
 export function ConfirmAction({ visible, title, itemName, impact, confirmLabel, onConfirm, onCancel, loading = false, tone = "danger", onDismissed }: {
   visible: boolean; title: string; itemName?: string; impact?: string; confirmLabel: string;
   onConfirm: () => void; onCancel: () => void; loading?: boolean; tone?: "danger" | "primary"; onDismissed?: () => void;
@@ -222,10 +233,13 @@ export function ConfirmAction({ visible, title, itemName, impact, confirmLabel, 
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const iosDismiss = useDismissed(visible, onDismissed);
+  useEffect(() => { confirmChangedAt = Date.now(); }, [visible]);
+  const cancel = () => { if (loading || confirmJustChanged()) return; confirmChangedAt = Date.now(); onCancel(); };
+  const confirm = () => { if (loading || confirmJustChanged()) return; confirmChangedAt = Date.now(); onConfirm(); };
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={() => { if (!loading) onCancel(); }} onDismiss={iosDismiss}>
       <View style={[styles.flex, styles.backdrop]}>
-        <Pressable accessibilityLabel="إلغاء" style={StyleSheet.absoluteFill} onPress={() => { if (!loading) onCancel(); }} />
+        <Pressable accessibilityLabel="إلغاء" style={StyleSheet.absoluteFill} onPress={cancel} />
         <View style={[styles.confirmSheet, { backgroundColor: colors.background, borderColor: colors.border, paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={[styles.confirmIcon, { backgroundColor: tone === "danger" ? `${colors.danger}16` : `${palette.gold}22` }]}>
             <Icon name={tone === "danger" ? "alert-triangle" : "help"} size={28} color={tone === "danger" ? colors.danger : colors.primary} />
@@ -234,8 +248,8 @@ export function ConfirmAction({ visible, title, itemName, impact, confirmLabel, 
           {itemName ? <Text style={[styles.confirmItem, { color: colors.primary }]}>«{itemName}»</Text> : null}
           {impact ? <Text style={[styles.confirmBody, { color: colors.muted }]}>{impact}</Text> : null}
           <View style={styles.footerRow}>
-            <Button label="إلغاء" variant="secondary" style={styles.flex} disabled={loading} onPress={onCancel} />
-            <Button label={confirmLabel} variant={tone === "danger" ? "danger" : "primary"} style={styles.flexWide} loading={loading} onPress={() => { if (!loading) onConfirm(); }} />
+            <Button label="إلغاء" variant="secondary" style={styles.flex} disabled={loading} onPress={cancel} />
+            <Button label={confirmLabel} variant={tone === "danger" ? "danger" : "primary"} style={styles.flexWide} loading={loading} onPress={confirm} />
           </View>
         </View>
       </View>

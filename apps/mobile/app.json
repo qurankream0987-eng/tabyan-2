@@ -11,6 +11,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "app.replit.tbyan",
+      "googleServicesFile": "./GoogleService-Info.plist",
       "buildNumber": "6",
       "infoPlist": {
         "CFBundleDisplayName": "تبيان",
@@ -23,6 +24,8 @@
     },
     "android": {
       "package": "com.tabyan.app",
+      "googleServicesFile": "./google-services.json",
+      "blockedPermissions": ["android.permission.READ_MEDIA_VISUAL_USER_SELECTED"],
       "versionCode": 1,
       "permissions": [
         "RECORD_AUDIO",
@@ -60,6 +63,20 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-notifications",
+        {
+          "color": "#7A0E2A"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": false,
+          "savePhotosPermission": "يحفظ تبيان مقطع الفيديو في الصور عندما يضغط المشرف «تنزيل المقطع».",
+          "granularPermissions": []
+        }
+      ],
       "expo-font",
       [
         "expo-splash-screen",

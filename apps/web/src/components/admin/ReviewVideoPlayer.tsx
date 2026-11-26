@@ -126,6 +126,31 @@ export default function ReviewVideoPlayer({
     return () => { cancelled = true; };
   }, [videoUrl, diagnosticId, privatePath, isPrivateObject, isPlacementPlayback]);
 
+  const [downloading, setDownloading] = useState(false);
+  /** Saves the clip on the reviewer's device (the browser's download folder). */
+  const downloadClip = async () => {
+    if (!media.src) return;
+    setDownloading(true);
+    try {
+      const response = await fetch(media.src);
+      if (!response.ok) throw new Error("download failed");
+      const blob = await response.blob();
+      const extension = blob.type.includes("webm") ? "webm" : blob.type.includes("quicktime") ? "mov" : "mp4";
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = `${(title ?? "tabyan-video").replace(/[\\/:*?"<>|]+/g, " ").trim()}.${extension}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(href), 60_000);
+    } catch {
+      onError?.();
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   const recordEvent = (name: string) => {
     setEvents((previous) => [
       ...previous.slice(-79),
@@ -274,6 +299,22 @@ export default function ReviewVideoPlayer({
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => { void videoRef.current?.requestFullscreen?.(); }}
+            disabled={!media.src}
+            className="rounded-lg border border-border bg-background px-3 py-1.5 font-readex text-[11px] font-bold text-foreground hover:bg-muted disabled:opacity-50"
+          >
+            ملء الشاشة
+          </button>
+          <button
+            type="button"
+            onClick={() => { void downloadClip(); }}
+            disabled={!media.src || downloading}
+            className="rounded-lg border border-border bg-background px-3 py-1.5 font-readex text-[11px] font-bold text-foreground hover:bg-muted disabled:opacity-50"
+          >
+            {downloading ? "جارٍ التنزيل…" : "تنزيل المقطع"}
+          </button>
           {!isPlacementPlayback && <button
             type="button"
             onClick={copyReport}

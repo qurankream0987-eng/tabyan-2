@@ -41,7 +41,7 @@ export default function Fatwas() {
   const [audioUrl, setAudioUrl] = useState("");
   const answer = trpc.teacher.answerFatwa.useMutation({
     onSuccess: () => {
-      toast("تم إرسال الإجابة للمراجعة", "success");
+      toast("تم إرسال الإجابة إلى السائل", "success");
       setSelected(null); setAnswerText(""); setReferenceText(""); setAudioUrl("");
       void utils.teacher.fatwaInbox.invalidate();
     },
@@ -92,14 +92,14 @@ export default function Fatwas() {
           <View style={[styles.modal, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalContent}>
               <View style={[styles.questionBox, { backgroundColor: colors.input }]}><Text style={[styles.detail, { color: colors.muted }]}>سؤال {selected?.studentName ?? "السائل"} — {categoryLabels[selected?.category ?? ""] ?? selected?.category}</Text><Text style={[styles.question, { color: colors.text }]}>{selected?.questionText}</Text></View>
-              <Text style={[styles.sectionLabel, { color: colors.text }]}>الإجابة <Text style={[styles.sectionLabelHint, { color: colors.muted }]}>(50–2000 حرف)</Text></Text>
+              <Text style={[styles.sectionLabel, { color: colors.text }]}>الإجابة <Text style={[styles.sectionLabelHint, { color: colors.muted }]}>(حتى 2000 حرف)</Text></Text>
               <TextInput value={answerText} onChangeText={setAnswerText} maxLength={2000} multiline placeholder="الحمد لله… (ابدأ بالحمدلة واختم بـ«والله أعلم»)" placeholderTextColor={colors.muted} style={[styles.answerInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.input }]} textAlign="right" />
               <Text style={[styles.counter, { color: colors.muted }]}>{answerText.length}/2000</Text>
               <TextInput value={referenceText} onChangeText={setReferenceText} maxLength={500} placeholder="المرجع (اختياري): الآية/الحديث/الفتاوى…" placeholderTextColor={colors.muted} style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.input }]} textAlign="right" />
               <Text style={[styles.sectionLabel, styles.sectionLabelSpaced, { color: colors.text }]}>التسجيل الصوتي <Text style={[styles.sectionLabelHint, { color: colors.muted }]}>(اختياري — حتى 10 دقائق)</Text></Text>
               <TextInput value={audioUrl} onChangeText={setAudioUrl} placeholder="https://… رابط الصوت (اختياري)" placeholderTextColor={colors.muted} style={[styles.input, styles.inputTight, { color: colors.text, borderColor: colors.border, backgroundColor: colors.input }]} textAlign="left" autoCapitalize="none" />
-              <Button label={answer.isPending ? "جارٍ الإرسال…" : "إرسال الإجابة للمراجعة"} icon="send" loading={answer.isPending} disabled={answerText.trim().length < 50 || answerText.trim().length > 2000 || answer.isPending || !selected} onPress={() => selected && answer.mutate({ questionId: selected.id, answerText: answerText.trim(), referenceText: referenceText.trim() || undefined, audioUrl: audioUrl.trim() || undefined })} />
-              <Text style={[styles.reviewNote, { color: colors.muted }]}>تراجع الإدارة إجابتك قبل نشرها للطالب</Text>
+              <Button label={answer.isPending ? "جارٍ الإرسال…" : "إرسال الإجابة"} icon="send" loading={answer.isPending} disabled={!answerText.trim() || answerText.trim().length > 2000 || answer.isPending || !selected} onPress={() => selected && answer.mutate({ questionId: selected.id, answerText: answerText.trim(), referenceText: referenceText.trim() || undefined, audioUrl: audioUrl.trim() || undefined })} />
+              <Text style={[styles.reviewNote, { color: colors.muted }]}>تصل إجابتك إلى السائل مباشرة، ويطّلع عليها المشرف</Text>
               <Button label="إلغاء" variant="secondary" onPress={() => setSelected(null)} />
             </ScrollView>
           </View>
@@ -123,7 +123,7 @@ const styles = StyleSheet.create({
   sectionLabel: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 13, textAlign: "right" },
   sectionLabelSpaced: { marginTop: 4 },
   sectionLabelHint: { fontFamily: "IBMPlexSansArabic_400Regular" },
-  answerInput: { minHeight: 160, borderWidth: 1, borderRadius: 14, padding: 12, fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 13, textAlignVertical: "top" },
+  answerInput: { minHeight: 96, maxHeight: 220, borderWidth: 1, borderRadius: 14, padding: 12, fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 13, textAlignVertical: "top" },
   input: { minHeight: 46, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 13 },
   inputTight: { fontSize: 12 },
   counter: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 10, textAlign: "left", marginTop: -6 },

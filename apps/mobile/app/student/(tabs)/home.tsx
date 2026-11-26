@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { formatDateTime } from "../../../lib/format";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Svg, { Defs, Ellipse, RadialGradient, Stop } from "react-native-svg";
 import { Button, Card, ErrorState, Icon, LoadingState, ProgressBar, Screen, SoftPressable } from "../../../components/ui";
 import SectionIcon, { type SectionIconName } from "../../../components/ui/section-icon";
@@ -41,6 +41,10 @@ export default function StudentHome() {
   const settings = trpc.student.settings.useQuery(undefined, { enabled: !!token, staleTime: 60_000 });
   const verse = trpc.dailyVerse.today.useQuery(undefined, { staleTime: 30 * 60_000, retry: 1 });
   const assignments = trpc.recitationAssignments.mine.useQuery(undefined, { enabled: !!token });
+  // Small phones (or Samsung display zoom) leave ~300-360dp: tighten the home so
+  // the greeting, verse, stats and the first cards fit without scrolling.
+  const { width, height } = useWindowDimensions();
+  const compact = width < 380 || height < 760;
 
   if (dashboard.isLoading) return <Screen><LoadingState /></Screen>;
   if (dashboard.error && !dashboard.data) return <Screen><ErrorState onRetry={() => void dashboard.refetch()} /></Screen>;
@@ -68,13 +72,13 @@ export default function StudentHome() {
   return (
     <Screen>
       {/* 1. التحية */}
-      <View style={styles.greeting}>
-        <Text style={[styles.greetTitle, { color: isDark ? palette.gold : palette.burgundy }]}>أهلاً، {name ? name.split(" ")[0] : "طالبنا"}</Text>
-        <Text style={[styles.greetSub, { color: colors.muted }]}>
+      <View style={[styles.greeting, compact && cs.greeting]}>
+        <Text maxFontSizeMultiplier={1} style={[styles.greetTitle, compact && cs.greetTitle, { color: isDark ? palette.gold : palette.burgundy }]}>أهلاً، {name ? name.split(" ")[0] : "طالبنا"}</Text>
+        <Text style={[styles.greetSub, compact && cs.greetSub, { color: colors.muted }]}>
           {levelName ? `مستواك الحالي: ${levelName}` : "أكمل إعداد حسابك لتبدأ رحلتك القرآنية"}
         </Text>
         {levelName ? (
-          <View style={styles.progressBlock}>
+          <View style={[styles.progressBlock, compact && cs.progressBlock]}>
             <View style={styles.progressHead}>
               <Text style={[styles.progressLabel, { color: colors.muted }]}>مستوى الإنجاز</Text>
               <Text style={[styles.progressValue, { color: colors.primary }]}>{Math.round(progress)}٪</Text>
@@ -86,7 +90,7 @@ export default function StudentHome() {
 
       {/* 2. آية اليوم — تُعرض فقط عند تفعيلها من الحساب، مع توهج ذهبي من الأعلى كما في الموقع */}
       {showVerse ? (
-        <Card style={[styles.verseCard, { backgroundColor: featureSurface, borderColor: featureSurface }]}>
+        <Card style={[styles.verseCard, compact && cs.verseCard, { backgroundColor: featureSurface, borderColor: featureSurface }]}>
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
             <Svg width="100%" height="100%">
               <Defs>
@@ -98,22 +102,23 @@ export default function StudentHome() {
               <Ellipse cx="50%" cy="0%" rx="80%" ry="90%" fill="url(#verseGlow)" />
             </Svg>
           </View>
-          <View style={styles.verseChip}><Text style={styles.verseChipText}>آية اليوم</Text></View>
-          <Text style={styles.verseText}>﴿ {String(shownVerse.text)} ﴾</Text>
-          <Text style={styles.verseSource}>سورة {String(shownVerse.surahName)}، آية {String(shownVerse.ayahNumber)}</Text>
+          <View style={[styles.verseChip, compact && cs.verseChip]}><Text maxFontSizeMultiplier={1} style={[styles.verseChipText, compact && cs.verseChipText]}>آية اليوم</Text></View>
+          <Text maxFontSizeMultiplier={1.05} style={[styles.verseText, compact && cs.verseText]}>﴿ {String(shownVerse.text)} ﴾</Text>
+          <Text maxFontSizeMultiplier={1.05} style={[styles.verseSource, compact && cs.verseSource]}>سورة {String(shownVerse.surahName)}، آية {String(shownVerse.ayahNumber)}</Text>
         </Card>
       ) : null}
 
       {/* 3. الإحصائيات */}
-      <View style={styles.statsRow}>
+      <View style={[styles.statsRow, compact && cs.statsRow]}>
         {[
           ["الأجزاء المحفوظة", stats.totalJuz],
           ["الجلسات المكتملة", stats.sessionsCount],
           ["متوسط التقييم", stats.avgScore],
         ].map(([label, value]) => (
-          <Card key={String(label)} style={styles.statCard}>
-            <Text style={[styles.statLabel, { color: colors.muted }]}>{label}</Text>
-            <Text style={[styles.statValue, { color: colors.text }]}>{value}</Text>
+          <Card key={String(label)} style={[styles.statCard, compact && cs.statCard]}>
+            {/* One line each, so the three numbers stay level on narrow screens. */}
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={compact ? 1 : undefined} style={[styles.statLabel, compact && cs.statLabel, { color: colors.muted }]}>{label}</Text>
+            <Text maxFontSizeMultiplier={1} style={[styles.statValue, compact && cs.statValue, { color: colors.text }]}>{value}</Text>
           </Card>
         ))}
       </View>
@@ -142,11 +147,11 @@ export default function StudentHome() {
       {LEARNING_PATHS.filter((p) => !enrolledPaths.includes(p.path)).map((p) => {
         return (
           <Pressable key={p.to} accessibilityRole="button" accessibilityLabel={p.title} onPress={() => router.push(p.to as never)} style={({ pressed }) => [{ opacity: pressed ? 0.88 : 1 }]}>
-            <Card style={styles.pathCard}>
-              <View style={[styles.pathIcon, { backgroundColor: isDark ? `${palette.gold}1a` : `${palette.burgundy}14` }]}>
-                <SectionIcon name={p.icon} size={38} />
+            <Card style={[styles.pathCard, compact && cs.pathCard]}>
+              <View style={[styles.pathIcon, compact && cs.pathIcon, { backgroundColor: isDark ? `${palette.gold}1a` : `${palette.burgundy}14` }]}>
+                <SectionIcon name={p.icon} size={compact ? 32 : 38} />
               </View>
-              <Text style={[styles.pathTitle, { color: palette.gold }]}>{p.title}</Text>
+              <Text style={[styles.pathTitle, compact && cs.pathTitle, { color: palette.gold }]}>{p.title}</Text>
               <View style={[styles.pathArrow, { backgroundColor: `${colors.primary}14` }]}>
                 <Icon name="arrow-left" size={17} color={colors.primary} />
               </View>
@@ -157,9 +162,9 @@ export default function StudentHome() {
 
       {/* 8. تذكير اختبار تحديد المستوى */}
       {placementStatus && placementStatus !== "approved" ? (
-        <Card style={styles.placementCard}>
-          <View style={[styles.pathIcon, { backgroundColor: `${palette.gold}1f` }]}>
-            <SectionIcon name="camera" size={36} />
+        <Card style={[styles.placementCard, compact && cs.placementCard]}>
+          <View style={[styles.pathIcon, compact && cs.pathIcon, { backgroundColor: `${palette.gold}1f` }]}>
+            <SectionIcon name="camera" size={compact ? 30 : 36} />
           </View>
           <View style={styles.placementBody}>
             <Text style={[styles.placementTitle, { color: colors.text }]}>اختبار تحديد المستوى</Text>
@@ -178,8 +183,8 @@ export default function StudentHome() {
       {/* 9. واجبات التسميع التي لم تُسلَّم بعد — آخر الصفحة */}
       {pendingAssignments.length ? (
         <SoftPressable accessibilityRole="button" accessibilityLabel="واجبات التسميع" onPress={() => router.push("/student/recitation" as never)}>
-          <Card style={[styles.assignmentCard, { borderRightColor: palette.gold }]}>
-            <View style={[styles.pathIcon, { backgroundColor: `${palette.gold}26` }]}><Icon name="mic" size={22} color={isDark ? palette.gold : palette.goldDark} /></View>
+          <Card style={[styles.assignmentCard, compact && cs.placementCard, { borderRightColor: palette.gold }]}>
+            <View style={[styles.pathIcon, compact && cs.pathIcon, { backgroundColor: `${palette.gold}26` }]}><Icon name="mic" size={22} color={isDark ? palette.gold : palette.goldDark} /></View>
             <View style={styles.assignmentBody}>
               <Text style={[styles.assignmentTitle, { color: colors.text }]}>واجبات التسميع{pendingAssignments.length > 1 ? ` (${pendingAssignments.length})` : ""}</Text>
               <Text numberOfLines={1} style={[styles.assignmentSub, { color: colors.muted }]}>{assignmentRange(pendingAssignments[0].assignment)}</Text>
@@ -194,11 +199,12 @@ export default function StudentHome() {
 
 const styles = StyleSheet.create({
   greeting: { paddingTop: 10, paddingBottom: 6, alignItems: "flex-end" },
-  greetTitle: { fontFamily: "Amiri_700Bold", fontSize: 30, lineHeight: 44, textAlign: "right" },
+  // Amiri's tanween and hamza sit high above the line; keep ~1.6x line height so they are never cut.
+  greetTitle: { fontFamily: "Amiri_700Bold", fontSize: 30, lineHeight: 48, textAlign: "right" },
   greetSub: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 13, marginTop: 3, textAlign: "right" },
   progressBlock: { alignSelf: "stretch", marginTop: 12 },
   progressHead: { flexDirection: "row", justifyContent: "space-between", marginBottom: 6 },
-  progressLabel: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 12 },
+  progressLabel: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 12, flexShrink: 0 },
   progressValue: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 12 },
   verseCard: { alignItems: "center", paddingVertical: 20, overflow: "hidden" },
   verseChip: { backgroundColor: `${palette.gold}26`, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 3, marginBottom: 10 },
@@ -231,4 +237,25 @@ const styles = StyleSheet.create({
   placementSub: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 11.5, marginTop: 2, textAlign: "right" },
   placementBtn: { borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 },
   placementBtnText: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 12 },
+});
+
+// Compact overrides for narrow or short screens (see `compact` above).
+const cs = StyleSheet.create({
+  greeting: { paddingTop: 0, paddingBottom: 2 },
+  greetTitle: { fontSize: 25, lineHeight: 42 },
+  greetSub: { fontSize: 12, marginTop: 0 },
+  progressBlock: { marginTop: 8 },
+  verseCard: { paddingVertical: 10, paddingHorizontal: 12, marginBottom: 10 },
+  verseChip: { paddingHorizontal: 10, paddingVertical: 1, marginBottom: 4 },
+  verseChipText: { fontSize: 12, lineHeight: 20 },
+  verseText: { fontSize: 17, lineHeight: 31, paddingHorizontal: 2 },
+  verseSource: { fontSize: 12, lineHeight: 19, marginTop: 2 },
+  statsRow: { gap: 8 },
+  statCard: { paddingVertical: 8, paddingHorizontal: 4, marginBottom: 10, borderRadius: 18 },
+  statLabel: { fontSize: 10.5, lineHeight: 16 },
+  statValue: { fontSize: 22, lineHeight: 30, marginTop: 2 },
+  pathCard: { paddingVertical: 8, paddingHorizontal: 12, marginBottom: 10, gap: 10 },
+  pathIcon: { width: 38, height: 38, borderRadius: 13 },
+  pathTitle: { fontSize: 14.5 },
+  placementCard: { paddingVertical: 10, paddingHorizontal: 12, marginBottom: 10, gap: 10 },
 });

@@ -156,6 +156,19 @@ export const assignmentResultSchema = z.object({
 
 export type AssignmentResultInput = z.infer<typeof assignmentResultSchema>;
 
+/**
+ * Recordings kept, with the student's consent, to improve the recitation model.
+ * One folder per student so a withdrawal or account deletion removes all of it.
+ * Bump the version when the consent wording changes in substance.
+ */
+export const RECITATION_TRAINING_POLICY_VERSION = 1;
+export function recitationTrainingPrefix(studentId: string): string {
+  return `/objects/uploads/recitation-training/${studentId}/`;
+}
+export function recitationTrainingObjectPath(studentId: string, sessionId: string, extension: "wav" | "json"): string {
+  return `${recitationTrainingPrefix(studentId)}${sessionId}.${extension}`;
+}
+
 /** Where the server keeps the audio of an educational session, for the teacher to listen to. */
 export function recitationAudioObjectPath(sessionId: string): string {
   return `/objects/uploads/recitation-audio/${sessionId}`;

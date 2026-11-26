@@ -102,15 +102,16 @@ import type { TrpcContext } from "../context";
 const ADMIN_ID = "11111111-1111-4111-8111-111111111111";
 const TARGET_ID = "22222222-2222-4222-8222-222222222222";
 
-describe("auth contract after external sign-in removal", () => {
-  it("keeps password sign-in and exposes no Google, Clerk, or Replit Auth procedures", () => {
+describe("auth contract: password sign-in plus server-verified Google", () => {
+  it("keeps password sign-in, adds only the Google procedures, and exposes no Clerk or Replit Auth", () => {
     const procedures = Object.keys(authRouter._def.procedures);
     expect(procedures).toEqual(expect.arrayContaining([
       "completeProfile",
       "studentPasswordLogin",
       "passwordLogin",
     ]));
-    expect(procedures.filter((name) => /google|clerk|replit|external/i.test(name))).toEqual([]);
+    expect(procedures.filter((name) => /google/i.test(name)).sort()).toEqual(["googleClient", "googleContinue"]);
+    expect(procedures.filter((name) => /clerk|replit|external/i.test(name))).toEqual([]);
   });
 });
 

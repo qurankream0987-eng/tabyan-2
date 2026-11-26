@@ -31,7 +31,7 @@ export default function TeacherFatwas() {
   const [audioUrl, setAudioUrl] = useState("");
   const answer = trpc.teacher.answerFatwa.useMutation({
     onSuccess: () => {
-      toast("تم إرسال الإجابة للمراجعة", "success");
+      toast("تم إرسال الإجابة إلى السائل", "success");
       setSel(null); setAnswerText(""); setReferenceText(""); setAudioUrl("");
       utils.teacher.fatwaInbox.invalidate();
     },
@@ -109,8 +109,8 @@ export default function TeacherFatwas() {
               <p className="font-readex text-sm leading-relaxed">{sel.questionText}</p>
             </div>
             <div>
-              <label className="font-readex text-sm font-bold block mb-1">الإجابة <span className="text-muted-foreground font-normal">(50–2000 حرف)</span></label>
-              <textarea value={answerText} onChange={(e) => setAnswerText(e.target.value)} rows={7} maxLength={2000}
+              <label className="font-readex text-sm font-bold block mb-1">الإجابة <span className="text-muted-foreground font-normal">(حتى 2000 حرف)</span></label>
+              <textarea value={answerText} onChange={(e) => setAnswerText(e.target.value)} rows={4} maxLength={2000}
                 placeholder="الحمد لله… (ابدأ بالحمدلة واختم بـ«والله أعلم»)"
                 className="w-full rounded-xl border border-input bg-background px-4 py-3 font-readex text-sm focus:outline-none focus:ring-2 focus:ring-gold resize-none" />
               <div className="text-left text-[11px] text-muted-foreground font-readex" dir="ltr">{answerText.length}/2000</div>
@@ -123,16 +123,16 @@ export default function TeacherFatwas() {
                 className="w-full rounded-xl border border-input bg-background px-4 py-2.5 font-readex text-xs focus:outline-none focus:ring-2 focus:ring-gold" />
             </div>
             <PrimaryButton className="w-full"
-              disabled={answerText.trim().length < 50 || answer.isPending}
+              disabled={!answerText.trim() || answer.isPending}
               onClick={() => {
                 if (DEMO) { toast("وضع العرض التجريبي — هذا الإجراء يتطلب تشغيل الخادم", "info"); return; }
                 answer.mutate({ questionId: sel.id, answerText: answerText.trim(), referenceText: referenceText || undefined, audioUrl: audioUrl || undefined });
               }}>
               {answer.isPending ? "جارٍ الإرسال…" : (
-                <span className="inline-flex items-center gap-2"><Icon name="send" size={16} />إرسال الإجابة للمراجعة</span>
+                <span className="inline-flex items-center gap-2"><Icon name="send" size={16} />إرسال الإجابة</span>
               )}
             </PrimaryButton>
-            <p className="text-[10px] text-muted-foreground font-readex text-center">تراجع الإدارة إجابتك قبل نشرها للطالب</p>
+            <p className="text-[10px] text-muted-foreground font-readex text-center">تصل إجابتك إلى السائل مباشرة، ويطّلع عليها المشرف</p>
           </div>
         )}
       </Modal>

@@ -65,7 +65,7 @@ export default function StudentTabsLayout() {
         <View style={styles.icon}>
           <SvgIcon name={TABS[key][0]} size={23} color={color} />
         </View>
-        <Text numberOfLines={1} allowFontScaling={false} style={[styles.label, { color, fontFamily: focused ? "IBMPlexSansArabic_700Bold" : "IBMPlexSansArabic_500Medium" }]}>{TABS[key][1]}</Text>
+        <Text numberOfLines={1} allowFontScaling={false} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.label, { color, fontFamily: focused ? "IBMPlexSansArabic_700Bold" : "IBMPlexSansArabic_500Medium" }]}>{TABS[key][1]}</Text>
       </View>
     ),
   });

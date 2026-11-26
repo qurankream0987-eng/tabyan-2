@@ -380,6 +380,31 @@ export const shariaRouter = createRouter({
       };
     }),
 
+  /** Every level the student passed, newest first: the certificates shown under «إجازاتي وشهاداتي». */
+  myCertificates: studentProcedure.query(async ({ ctx }) => {
+    const passed = await db.select({ levelId: shariaExamAttempts.levelId, score: shariaExamAttempts.score, createdAt: shariaExamAttempts.createdAt })
+      .from(shariaExamAttempts)
+      .where(and(eq(shariaExamAttempts.studentId, ctx.user.id), eq(shariaExamAttempts.passed, true)))
+      .orderBy(desc(shariaExamAttempts.createdAt));
+    const seen = new Set<number>();
+    const rows = [];
+    for (const attempt of passed) {
+      if (seen.has(attempt.levelId)) continue;
+      seen.add(attempt.levelId);
+      const level = await levelWithSubject(attempt.levelId);
+      if (!level) continue;
+      rows.push({
+        levelId: level.id,
+        levelName: level.name,
+        subjectKey: level.subject,
+        subjectName: level.subjectName,
+        grade: attempt.score >= 90 ? "ممتاز" : attempt.score >= 80 ? "جيد جداً" : attempt.score >= 70 ? "جيد" : "مقبول",
+        issuedAt: attempt.createdAt,
+      });
+    }
+    return rows;
+  }),
+
   adminListContent: adminProcedure
     .input(z.object({ levelId: z.number().int().optional() }).optional())
     .query(async ({ input }) => {

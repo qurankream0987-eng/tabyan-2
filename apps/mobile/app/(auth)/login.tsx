@@ -8,6 +8,8 @@ import { trpc } from "../../lib/trpc";
 import { useAuth } from "../../lib/auth";
 import { userFacingErrorMessage } from "../../lib/user-facing-error";
 import { normalizeLoginIdentifier, resolveNativeLoginMethod, type NativeLoginRole } from "../../lib/account/native-login-method";
+import { holdGoogleCompletion, openGoogleSignIn } from "../../lib/account/google-sign-in";
+import { GoogleButton, OrDivider } from "../../components/auth/google-button";
 
 function errorMessage(error: unknown) {
   return userFacingErrorMessage(error, "تعذر تسجيل الدخول. تحقق من بياناتك.");
@@ -32,7 +34,9 @@ export default function Login() {
   const [error, setError] = useState("");
   const studentLogin = trpc.auth.studentPasswordLogin.useMutation();
   const accountLogin = trpc.auth.passwordLogin.useMutation();
-  const loading = studentLogin.isPending || accountLogin.isPending;
+  const googleClient = trpc.auth.googleClient.useQuery(undefined, { enabled: !staffLogin });
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const loading = studentLogin.isPending || accountLogin.isPending || googleBusy;
 
   const submitLogin = async () => {
     setError("");
@@ -60,6 +64,36 @@ export default function Login() {
       router.replace(result.role === "teacher" ? "/teacher" : result.role === "admin" ? "/admin" : "/student/home");
     } catch (caught) {
       setError(errorMessage(caught));
+    }
+  };
+
+  const continueWithGoogle = async () => {
+    const clientId = googleClient.data?.clientId;
+    if (!clientId) {
+      setError("دخول جوجل غير متاح الآن");
+      return;
+    }
+    setGoogleBusy(true);
+    setError("");
+    try {
+      const result = await openGoogleSignIn(clientId);
+      if (result.status === "cancelled") return;
+      if (result.status === "login") {
+        const role = result.role === "teacher" ? "teacher" : "student";
+        await signIn(result.token, role, result.name);
+        router.replace(role === "teacher" ? "/teacher" : "/student/home");
+        return;
+      }
+      if (result.status === "complete") {
+        holdGoogleCompletion(result);
+        router.push({ pathname: "/register", params: { mode: "choice" } });
+        return;
+      }
+      setError(result.message);
+    } catch {
+      setError("تعذر الدخول بجوجل");
+    } finally {
+      setGoogleBusy(false);
     }
   };
 
@@ -137,6 +171,12 @@ export default function Login() {
             disabled={!identifier.trim() || !password}
             style={styles.submit}
           />
+          {!staffLogin && googleClient.data?.clientId ? (
+            <>
+              <OrDivider color={colors.muted} lineColor={colors.border} />
+              <GoogleButton testID="login-google" busy={googleBusy} disabled={loading} onPress={() => void continueWithGoogle()} />
+            </>
+          ) : null}
           {!staffLogin ? (
             <Pressable
               testID="login-register-new-account"

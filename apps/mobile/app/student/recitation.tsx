@@ -26,6 +26,7 @@ import { trpc } from "../../lib/trpc";
 import { StudentScreen } from "../../components/student/student-screen";
 import { LiveRecitationScreen } from "../../components/recitation/live-recitation-screen";
 import { RecitationLocatePopup } from "../../components/recitation/locate-popup";
+import { TrainingConsentSheet } from "../../components/recitation/training-consent-sheet";
 
 type AssignmentRow = inferRouterOutputs<AppRouter>["recitationAssignments"]["mine"][number];
 type SubmitState = "idle" | "sending" | "sent" | "failed";
@@ -171,6 +172,18 @@ export default function NativeRecitationScreen() {
   const pauseMutation = trpc.recitation.pause.useMutation();
   const resumeMutation = trpc.recitation.resume.useMutation();
   const endMutation = trpc.recitation.end.useMutation();
+  // Asked once, before the first recitation; a failed lookup never holds the recitation up.
+  const trainingConsent = trpc.student.recitationTrainingConsent.useQuery(undefined, { enabled: !!token && role === "student", retry: false, staleTime: 5 * 60_000 });
+  const setTrainingConsent = trpc.student.setRecitationTrainingConsent.useMutation();
+  const consentAnsweredRef = useRef(false);
+  const [askConsent, setAskConsent] = useState(false);
+  async function decideTrainingConsent(consented: boolean) {
+    await setTrainingConsent.mutateAsync({ consented }).catch(() => undefined);
+    consentAnsweredRef.current = true;
+    setAskConsent(false);
+    void trainingConsent.refetch();
+    void beginSession();
+  }
 
   const surahId = positiveInteger(surahInput);
   const startAyah = positiveInteger(startAyahInput);
@@ -317,6 +330,10 @@ export default function NativeRecitationScreen() {
 
   async function beginSession() {
     if (startFlightRef.current) return;
+    if (!consentAnsweredRef.current && trainingConsent.data && !trainingConsent.data.decided) {
+      setAskConsent(true);
+      return;
+    }
     startFlightRef.current = true;
     try {
       await beginSessionOnce();
@@ -607,11 +624,14 @@ export default function NativeRecitationScreen() {
     && rangeHasCoverage
     && canonicalWords.length > 0
     && phase === "setup";
+  const consentSheet = <TrainingConsentSheet visible={askConsent} busy={setTrainingConsent.isPending} onDecide={(consented) => void decideTrainingConsent(consented)} />;
   // Anywhere, until the place is open: a popup over the screen the reader came from.
   const locating = anywhereMode && !following && (phase === "setup" ? !errorText : phase === "preparing" || phase === "listening" || phase === "reconnecting" || phase === "paused" || phase === "ending");
   if (locating) {
     const ayahTexts = searchIndex.data?.rows;
     return (
+      <>
+      {consentSheet}
       <RecitationLocatePopup
         preparing={phase !== "listening" && phase !== "reconnecting"}
         reconnecting={phase === "reconnecting"}
@@ -623,6 +643,7 @@ export default function NativeRecitationScreen() {
         // Closing the popup ends the session unrecorded and returns to the screen underneath.
         onCancel={() => { void (sessionIdRef.current ? cancelSession() : Promise.resolve()).finally(() => router.back()); }}
       />
+      </>
     );
   }
 
@@ -633,6 +654,8 @@ export default function NativeRecitationScreen() {
     // The live session takes the whole screen from the moment it is being set up until it has
     // ended; the setup and summary stay in the usual layout.
     return (
+      <>
+      {consentSheet}
       <LiveRecitationScreen
         phase={phase === "listening" || phase === "reconnecting" || phase === "paused" || phase === "ending" ? phase : "preparing"}
         match={match}
@@ -642,6 +665,7 @@ export default function NativeRecitationScreen() {
         rangeKeys={rangeKeys}
         revealedKeys={revealedKeys}
         plainOutside={toSurahEnd}
+        showOtherSurahs={anywhereMode}
         prompt={anywhereMode && !following ? (located ? "جارٍ فتح الموضع…" : "اقرأ من أي موضع…") : undefined}
         errorText={errorText}
         onPause={() => void pauseSession()}
@@ -652,6 +676,7 @@ export default function NativeRecitationScreen() {
         pauseBusy={pauseMutation.isPending}
         resumeBusy={resumeMutation.isPending}
       />
+      </>
     );
   }
 
@@ -660,6 +685,7 @@ export default function NativeRecitationScreen() {
       title={toSurahEnd ? "تسميع" : "واجبات التسميع"}
       subtitle={toSurahEnd ? "جلسة تدريب عامة، لا تُرسل لمعلمك" : "سمّع ما حدده معلمك، وهو من يقيّم تسميعك"}
     >
+      {consentSheet}
       {!toSurahEnd && assignment ? (
         <Card style={styles.noticeCard}>
           <Badge label="واجب التسميع" tone="success" style={styles.badgeEnd} />
@@ -953,7 +979,7 @@ function SessionSummary({
   colors: ReturnType<typeof useTheme>["colors"];
 }) {
   const rows: { label: string; value: string; color: string }[] = [
-    { label: "الكلمات", value: `${summary?.wordsRecited ?? 0} من ${summary?.totalWords ?? 0}`, color: colors.primary },
+    { label: "الكلمات التي قرأتها", value: `${summary?.wordsRecited ?? 0} من ${summary?.totalWords ?? 0} كلمة`, color: colors.primary },
     { label: "الأخطاء", value: `${summary?.confirmedMistakes ?? 0}`, color: colors.danger },
     { label: "الكلمات المصحّحة", value: `${summary?.correctedWords ?? 0}`, color: colors.success },
     { label: "التلميحات", value: `${summary?.peekedWords ?? 0}`, color: MUSHAF_COLORS.peeked },

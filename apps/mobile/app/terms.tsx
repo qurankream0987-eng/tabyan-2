@@ -2,12 +2,13 @@ import { useRouter } from "expo-router";
 import { StyleSheet, Text } from "react-native";
 import { Button, Card, Header, Screen } from "../components/ui";
 import { useTheme } from "../lib/theme";
+import { CompanyFooterInfo } from "../components/app/company-footer-info";
 
 // Mirrors the current Web TermsOfService copy, including its unapproved legal status.
-// No legal entity, jurisdiction, mailbox, or consent policy is invented here.
+// The operator and its contacts are the ones the owner gave; no jurisdiction or consent policy is invented here.
 export const TERMS_SECTIONS = [
   ["١. نطاق الشروط والجهة المشغّلة", [
-    "تنظم هذه الشروط استخدام منصة تبيان للتعلّم القرآني، والدروس، والتقييمات، ومتابعة التقدّم، والتسميع. «تبيان» هو اسم الخدمة الظاهر؛ لم تُقدَّم تسمية قانونية أو عنوان للجهة المشغّلة، كما لم يُحدّد القانون الحاكم أو الاختصاص القضائي. لذلك هذه نسخة أولية ولا تعيّن كياناً أو محكمة بعينها، ويلزم استكمالها قبل اعتمادها.",
+    "تنظم هذه الشروط استخدام منصة تبيان للتعلّم القرآني، والدروس، والتقييمات، ومتابعة التقدّم، والتسميع. «تبيان» هو اسم الخدمة الظاهر، وتُشغّلها شركة tibyanquran LLC، وعنوانها: 1209 Mountain Road Pl NE, Ste N, Albuquerque, New Mexico 87110, United States. لم يُحدَّد بعد القانون الحاكم أو الاختصاص القضائي، لذلك هذه نسخة أولية لا تعيّن محكمة بعينها، ويلزم استكمالها قبل اعتمادها.",
   ]],
   ["٢. الحساب ومسؤولية المستخدم", [
     "قدّم معلومات صحيحة ومحدّثة عند إنشاء الحساب، ولا تنتحل صفة شخص آخر.",
@@ -40,7 +41,7 @@ export const TERMS_SECTIONS = [
     "إلى الحد الذي يسمح به القانون، لا تضمن تبيان نتائج تعليمية محددة أو استمرار كل ميزة دون انقطاع، ولا تتحمل مسؤولية الاستخدام المخالف لهذه الشروط. لا يقصد بهذه الصياغة استبعاد أي حق أو مسؤولية لا يسمح القانون المنطبق باستبعادهما.",
   ]],
   ["٩. التواصل والقانون الحاكم", [
-    "لم تُقدَّم بيانات الجهة القانونية أو نطاق اختصاصها، ولم نختر قانوناً أو محكمة نيابةً عن المشغّل.",
+    "للتواصل مع الشركة: البريد الإلكتروني support@tibyanquran.com، والهاتف ‎+1 (564) 212-3096. لم يُحدَّد نطاق الاختصاص القضائي بعد، ولم نختر قانوناً أو محكمة نيابةً عن المشغّل.",
     "راجع صفحة الدعم لمعرفة مسارات المساعدة المتاحة. يجب استكمال البيانات القانونية ومراجعة هذه الشروط قبل اعتمادها أو استخدامها كوثيقة نهائية.",
   ]],
   ["١٠. تحديث الشروط", [
@@ -64,6 +65,7 @@ export default function Terms() {
         {title.startsWith("٤.") ? <Button label="سياسة الخصوصية" variant="secondary" onPress={() => router.push("/privacy")} /> : null}
         {title.startsWith("٩.") ? <Button label="صفحة الدعم" variant="secondary" onPress={() => router.push("/support")} /> : null}
       </Card>)}
+      <CompanyFooterInfo style={{ marginTop: 8, marginBottom: 16 }} />
     </Screen>
   </>;
 }

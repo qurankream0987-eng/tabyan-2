@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { and, desc, eq, gt, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -10,7 +10,7 @@ import {
 import { createRouter, publicQuery, protectedProcedure } from "../middleware";
 import { db } from "@workspace/db";
 import {
-  accountDeletionRequests, adminLoginAttempts, adminSessions, auditLogs, authTokens, books, notifications,
+  accountDeletionRequests, adminLoginAttempts, adminSessions, auditLogs, authTokens, books, notifications, pushDevices,
   fatwaAnswers, fatwaQuestions,
   privateMediaDeletionJobs, promotionRequests, qiraatCertificates,
   recordings, securityEvents, sessionParticipants, students, studentPasswordLoginAttempts, studentSettings,
@@ -22,6 +22,7 @@ import { hasMinimumNameParts, isValidPersonName, normalizePersonName, normalizeP
 import { isNonWhitespacePassword } from "@workspace/tabyan-domain/password-validation";
 import { registrationEmailSchema, validateStudentBirthDate } from "../lib/registration-validation";
 import { canDeletePrivateMedia, isProtectedVideoMediaType } from "../lib/mediaDeletionPolicy";
+import { continueGoogleAccount, exchangeGoogleCode, GOOGLE_REDIRECT_URI, readGoogleTicket } from "../lib/google-identity";
 
 const COUNTRY_PHONE_RULES: Record<string, { minLength: number; maxLength: number }> = {
   "965": { minLength: 8, maxLength: 8 },
@@ -593,6 +594,17 @@ async function issueToken(userId: string, role: "student" | "teacher" | "admin",
 const emailSchema = registrationEmailSchema;
 
 export const authRouter = createRouter({
+  /** معرف عميل جوجل عام. السر يبقى على الخادم. */
+  googleClient: publicQuery.query(() => ({
+    clientId: process.env.GOOGLE_CLIENT_ID?.trim() || null,
+    redirectUri: GOOGLE_REDIRECT_URI,
+  })),
+
+  /** يبدل رمز جوجل. حساب مكتمل يدخل، وحساب جديد يرجع تذكرة إكمال بلا جلسة. */
+  googleContinue: publicQuery
+    .input(z.object({ code: z.string().min(8).max(2048) }))
+    .mutation(async ({ input }) => continueGoogleAccount(await exchangeGoogleCode(input.code))),
+
   /** فحص هل الرقم مسجّل — يوجّه المسار: موجود → دخول بكلمة المرور، جديد → تسجيل بلا تحقق هاتف */
   checkPhone: publicQuery
     .input(z.object({ phone: phoneSchema }))
@@ -630,10 +642,12 @@ export const authRouter = createRouter({
       parentPhone: z.string().max(20).optional(),
       gpsLat: z.string().max(30).optional(), gpsLng: z.string().max(30).optional(),
       role: z.enum(["student", "teacher"]).default("student"),
-      // كلمة السر إلزامية للطالب والمعلم (تُفرض قواعدها هنا في الخادم)
-      password: passwordSchema,
+      // كلمة السر إلزامية للطالب والمعلم، إلا من يسجّل بحساب جوجل: يدخل به، فلا تُطلب منه.
+      password: passwordSchema.optional(),
       confirmPassword: z.string().optional(),
       rememberMe: z.boolean().optional(),
+      // تذكرة جوجل الموقّعة. وجودها لا يفتح الجلسة وحدها؛ الحفظ هنا هو الذي ينشئ الحساب.
+      googleTicket: z.string().min(20).max(4000).optional(),
     }).superRefine((data, ctx) => {
       if (data.role === "student") {
         const birthDateError = validateStudentBirthDate(data.birthDate);
@@ -680,6 +694,9 @@ export const authRouter = createRouter({
             : "أدخل الاسم الثلاثي، على أن يتكوّن كل جزء من حرفين على الأقل",
         });
       }
+      if (!data.password && !data.googleTicket) {
+        ctx.addIssue({ code: "custom", path: ["password"], message: "أدخل كلمة المرور" });
+      }
       if (data.password && data.password !== data.confirmPassword) {
         ctx.addIssue({ code: "custom", path: ["confirmPassword"], message: "كلمتا السر غير متطابقتين" });
       }
@@ -693,13 +710,22 @@ export const authRouter = createRouter({
         });
         throw new TRPCError({ code: "CONFLICT", message: "الرقم مسجل مسبقاً — سجّل دخولك" });
       }
-      // البريد اختياري وغير موثّق؛ كلمة السر هي وسيلة المصادقة، ولا نرفع emailVerified دون تحقق خادمي.
-      const accountEmail = input.email ?? null;
+      // بلا جوجل البريد اختياري وغير موثّق. مع تذكرة جوجل البريد هو بريد جوجل المؤكد فقط.
+      const googleAccount = input.googleTicket ? readGoogleTicket(input.googleTicket) : null;
+      const accountEmail = googleAccount?.email ?? input.email ?? null;
       const id = crypto.randomUUID();
       // تجزئة bcrypt آمنة — لا تُخزَّن كلمة السر نصاً صريحاً أبداً
       const passwordHash = input.password ? await bcrypt.hash(input.password, 10) : null;
       // كل الكتابات في معاملة واحدة: منع البريد المكرر + إنشاء المستخدم والملف والجلسة.
       const token = await db.transaction(async (tx) => {
+        if (googleAccount) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${"student-registration-google:" + googleAccount.sub}, 0))`);
+          const googleDup = await tx.select({ id: users.id }).from(users)
+            .where(eq(users.googleId, googleAccount.sub)).limit(1);
+          if (googleDup.length) {
+            throw new TRPCError({ code: "CONFLICT", message: "حساب جوجل مرتبط بحساب موجود — سجّل الدخول به" });
+          }
+        }
         if (accountEmail) {
           await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${"student-registration-email:" + accountEmail}, 0))`);
           const emailDup = await tx.select({ id: users.id }).from(users)
@@ -715,7 +741,8 @@ export const authRouter = createRouter({
           role: input.role,
           passwordHash,
           email: accountEmail,
-          emailVerified: false,
+          emailVerified: Boolean(googleAccount),
+          googleId: googleAccount?.sub,
         });
         if (input.role === "student") {
           await tx.insert(students).values({
@@ -904,11 +931,17 @@ export const authRouter = createRouter({
        });
       const rawIdentifier = input.identifier.trim();
       const identifier = rawIdentifier.includes("@") ? rawIdentifier : normalizePhoneInput(rawIdentifier);
-      const phoneLike = /^\+|^05/.test(identifier);
+      // A number typed without its country code (e.g. 51234987 for +965 51234987), or with the
+      // code but no "+": matched against stored numbers that end with it after a 1–3 digit code.
+      const bareDigits = /^\d{7,15}$/.test(identifier) && !identifier.startsWith("0") ? identifier : null;
+      const phoneLike = !bareDigits && /^\+|^05/.test(identifier);
       let normalizedIdentifier: string;
       let identifierType: "phone" | "email";
 
-      if (phoneLike) {
+      if (bareDigits) {
+        normalizedIdentifier = bareDigits;
+        identifierType = "phone";
+      } else if (phoneLike) {
         if (!isValidPhoneNumber(identifier)) throw genericError();
         normalizedIdentifier = normalizePhone(identifier);
         identifierType = "phone";
@@ -929,7 +962,23 @@ export const authRouter = createRouter({
           return { status: "blocked" as const };
         }
 
-        const rows = phoneLike
+        const candidates = bareDigits
+          ? await tx.select().from(users)
+              .where(and(
+                sql`${users.phone} like ${"%" + bareDigits}`,
+                sql`char_length(${users.phone}) - ${bareDigits.length} between 1 and 4`,
+                inArray(users.role, ["student", "teacher"]),
+              ))
+              .limit(5)
+          : [];
+        // The same local number can exist under two country codes: the password picks the account.
+        let bareMatch: (typeof candidates)[number] | undefined;
+        for (const candidate of candidates) {
+          if (candidate.passwordHash && await bcrypt.compare(input.password, candidate.passwordHash)) { bareMatch = candidate; break; }
+        }
+        const rows = bareDigits
+          ? (bareMatch ? [bareMatch] : candidates.slice(0, 1))
+          : phoneLike
           ? await tx.select().from(users)
               .where(and(
                 inArray(users.phone, phoneVariants(identifier)),
@@ -1148,6 +1197,8 @@ export const authRouter = createRouter({
     const header = (ctx.req.headers["authorization"] as string) ?? "";
     const token = header.slice(7);
     await db.delete(authTokens).where(eq(authTokens.token, token));
+    // This session's phone stops receiving the account's notifications.
+    await db.delete(pushDevices).where(eq(pushDevices.sessionHash, createHash("sha256").update(token).digest("hex")));
     if (ctx.user.role === "admin")
       await db.update(adminSessions).set({ isActive: false }).where(eq(adminSessions.jwtToken, token));
     return { ok: true };

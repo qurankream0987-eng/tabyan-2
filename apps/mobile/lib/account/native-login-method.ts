@@ -5,10 +5,12 @@ export type NativeLoginMethod = "student" | "account" | "invalid-student-identif
 /** "any" is the general login screen, opened without a role. */
 export type NativeLoginRole = "any" | "student" | "teacher" | "admin";
 
-const PHONE_PATTERN = /^(?:\+\d{6,15}|00\d{6,14}|0\d{7,14})$/;
+// With or without a country code: "51234987" is accepted as well as "+96551234987".
+const PHONE_PATTERN = /^(?:\+\d{6,15}|00\d{6,14}|0\d{7,14}|[1-9]\d{6,14})$/;
 
 function isPhone(identifier: string) {
-  return PHONE_PATTERN.test(identifier.replace(/[^\d+]/g, ""));
+  // Only spacing is ignored; a username that merely contains digits stays a username.
+  return PHONE_PATTERN.test(identifier.replace(/[\s().-]/g, ""));
 }
 
 function isPhoneOrEmail(identifier: string) {

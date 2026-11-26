@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TRPCProvider } from "@/providers/trpc";
+import { TrainingConsentHost } from "@/components/recitation/TrainingConsentHost";
 import { lazy, Suspense, useState, useCallback, useEffect, useSyncExternalStore } from "react";
 import ToastHost from "@/components/app/Toast";
 import SplashScreen from "@/components/app/SplashScreen";
@@ -264,6 +265,7 @@ export default function App() {
         </BrowserRouter>
         <Toaster />
         <ToastHost />
+        <TrainingConsentHost />
       </TooltipProvider>
     </TRPCProvider>
   );

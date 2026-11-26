@@ -5,6 +5,8 @@ import { assertFfprobeAvailable, ffprobeRuntimePath } from "./media/videoStructu
 import { startSessionReminderScheduler } from "./jobs/sessionReminder";
 import { startPrivateMediaCleanupScheduler } from "./jobs/privateMediaCleanup";
 import { startRecitationAudioCleanupScheduler } from "./jobs/recitationAudioCleanup";
+import { startRecitationTrainingCleanupScheduler } from "./jobs/recitationTrainingCleanup";
+import { startPushDispatchScheduler } from "./jobs/pushDispatch";
 import { attachSessionCallSignaling } from "./realtime/signaling";
 import { attachRecitationRealtime } from "./realtime/recitationRealtime";
 import { attachNabrQrcGateway } from "./realtime/nabrQrcGateway";
@@ -66,6 +68,8 @@ async function startSchedulersAfterReadiness(): Promise<void> {
     startSessionReminderScheduler();
     startPrivateMediaCleanupScheduler();
     startRecitationAudioCleanupScheduler();
+    startRecitationTrainingCleanupScheduler();
+    startPushDispatchScheduler();
   } catch (error) {
     logger.error(
       { errorName: error instanceof Error ? error.name : "unknown" },

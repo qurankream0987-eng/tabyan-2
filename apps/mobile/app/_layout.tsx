@@ -17,6 +17,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { ThemeProvider, useTheme } from "../lib/theme";
 import { TRPCProvider } from "../lib/trpc";
 import { AuthProvider, navigateToWelcome, useAuth } from "../lib/auth";
+import { usePushNotifications } from "../lib/notifications/push";
 import { usePathname, useRouter } from "expo-router";
 import TabyanSplash from "../components/app/TabyanSplash";
 import IOSSplash from "../components/app/IOSSplash";
@@ -43,6 +44,8 @@ function AppShell({ onStartupComplete, onStartupFailure }: { onStartupComplete: 
   const { isDark, colors, ready: themeReady } = useTheme();
   const { ready: authReady, token, role } = useAuth();
   const router = useRouter();
+  // Push: this phone receives the account's notifications; a tap opens the right page.
+  usePushNotifications(token, role);
   const pathname = usePathname();
   const previousToken = useRef<string | null>(null);
   const hydrated = useRef(false);

@@ -7,6 +7,7 @@ import { Button, Card, Header, Icon, Screen } from "../components/ui";
 import { privacySectionMatchesQuery } from "@workspace/tabyan-domain";
 import { useAuth } from "../lib/auth";
 import { useTheme } from "../lib/theme";
+import { CompanyFooterInfo } from "../components/app/company-footer-info";
 
 export default function PrivacyScreen() {
   const { colors } = useTheme();
@@ -206,6 +207,7 @@ export default function PrivacyScreen() {
           })}
 
           <Text style={[styles.footer, { color: colors.muted }]}>تبيان · {PRIVACY_UPDATED_AT}</Text>
+          <CompanyFooterInfo style={{ marginTop: 8, marginBottom: 16 }} />
         </Screen>
       </View>
     </>

@@ -7,6 +7,7 @@ import SectionIcon, { type SectionIconName } from "../components/ui/section-icon
 import { palette, useTheme } from "../lib/theme";
 import { useAuth } from "../lib/auth";
 import NativeWelcomeHero from "../components/app/NativeWelcomeHero";
+import { CompanyFooterInfo } from "../components/app/company-footer-info";
 
 type ExpandableProps = {
   title: string;
@@ -344,7 +345,7 @@ export default function GuestHome() {
             </Pressable>
           ))}
         </View>
-        <Text style={[styles.copyright, { color: colors.muted }]}>© تبيان</Text>
+        <CompanyFooterInfo />
       </View>
       <Button label="التسجيل كمعلم" variant="quiet" icon="clipboard" onPress={() => router.push("/teacher-register" as never)} style={styles.teacherCta} />
     </Screen>
@@ -401,5 +402,4 @@ const styles = StyleSheet.create({
   footerLinks: { flexDirection: "row-reverse", flexWrap: "wrap", justifyContent: "center", columnGap: 22, rowGap: 6 },
   footerLink: { minHeight: 32, justifyContent: "center" },
   footerLinkText: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 13 },
-  copyright: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 11, opacity: 0.7 },
 });

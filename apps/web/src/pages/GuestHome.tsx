@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import AppHeader from "@/components/app/AppHeader";
 import GlassCard from "@/components/app/GlassCard";
-import StudentRegisterFlow from "@/components/app/StudentRegisterFlow";
-import { Link, useSearchParams } from "react-router";
+import StudentRegisterFlow, { type GoogleRegistrationDraft } from "@/components/app/StudentRegisterFlow";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import Icon from "@/components/Icon";
 import SectionIcon, { type SectionIconName } from "@/components/app/SectionIcon";
 import { TABYAN_WELCOME_GREETING } from "@workspace/tabyan-domain";
+import { authStore } from "@/lib/auth";
+import CompanyFooterInfo from "@/components/legal/CompanyFooterInfo";
 
 /** محوّلات SectionIcon لتتوافق مع توقيع أيقونات الصفحة — هوية بصرية واحدة */
 const Si = (name: SectionIconName) =>
@@ -206,7 +208,10 @@ function ShariaContent({ onReg }: { onReg: () => void }) {
 
 // ─── Main ────────────────────────────────────────────────────────────────────
 export default function GuestHome() {
+  const navigate = useNavigate();
   const [authView, setAuthView] = useState<"closed" | "choice" | "login">("closed");
+  const [googleDraft, setGoogleDraft] = useState<GoogleRegistrationDraft | null>(null);
+  const [authNotice, setAuthNotice] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const reg = () => setAuthView("choice");
@@ -219,6 +224,42 @@ export default function GuestHome() {
       setSearchParams({}, { replace: true });
     }
   }, [searchParams, setSearchParams]);
+
+  // رجوع جوجل: حساب مكتمل يدخل، وحساب جديد يفتح إكمال البيانات بلا جلسة.
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (!hash.startsWith("#google=")) return;
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    let payload: { status?: string; ticket?: string; name?: string; email?: string; token?: string; role?: string; message?: string; state?: string };
+    try {
+      payload = JSON.parse(decodeURIComponent(hash.slice("#google=".length)));
+    } catch {
+      setAuthNotice("تعذر تأكيد حساب جوجل");
+      setAuthView("login");
+      return;
+    }
+    const expected = sessionStorage.getItem("tabyan.googleState");
+    sessionStorage.removeItem("tabyan.googleState");
+    if (!payload.state || payload.state !== expected) {
+      setAuthNotice("تعذر تأكيد حساب جوجل. حاول مرة أخرى.");
+      setAuthView("login");
+      return;
+    }
+    if (payload.status === "login" && payload.token && payload.role) {
+      authStore.set(payload.token, payload.role, payload.name);
+      navigate(payload.role === "teacher" ? "/teacher" : "/student/home");
+      return;
+    }
+    if (payload.status === "complete" && payload.ticket && payload.email) {
+      setGoogleDraft({ ticket: payload.ticket, fullName: payload.name ?? "", email: payload.email });
+      setAuthNotice("");
+      setAuthView("choice");
+      return;
+    }
+    setAuthNotice(payload.message || "تعذر الدخول بجوجل");
+    setGoogleDraft(null);
+    setAuthView("login");
+  }, [navigate]);
 
   const CARDS = [
     { id: "quran",   Icon: SiQuran,   title: "القرآن الكريم",    desc: "حفظ ومراجعة • تصحيح تلاوة • القراءات",   Content: () => <QuranContent   onReg={reg} /> },
@@ -378,13 +419,15 @@ export default function GuestHome() {
             الدعم والمساعدة
           </Link>
         </nav>
-        <p className="mt-3 font-readex text-xs text-muted-foreground/70">© تبيان</p>
+        <CompanyFooterInfo className="mt-4" />
       </footer>
 
       <StudentRegisterFlow
         open={authView === "choice" || authView === "login"}
         startMode={authView === "login" ? "login" : "choice"}
-        onClose={() => setAuthView("closed")}
+        googleDraft={googleDraft}
+        notice={authNotice}
+        onClose={() => { setAuthView("closed"); setGoogleDraft(null); setAuthNotice(""); }}
       />
     </div>
   );
