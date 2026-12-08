@@ -287,7 +287,7 @@ export default function GuestHome() {
         {/* ── Hero ── */}
         <section className="text-center pt-10 pb-8">
           {/* Logo */}
-          <div className="relative w-44 mx-auto mb-6 float">
+          <div className="relative w-48 mx-auto mb-6 float">
             <div className="absolute inset-0 bg-gold/25 dark:bg-gold/12 blur-3xl rounded-full scale-150 pointer-events-none" />
             <img src="/logo-light.svg" alt="تبيان" width={720} height={720} className="w-full object-contain relative z-10 logo-light dark:hidden" />
             <img src="/logo-dark.svg" alt="تبيان" width={720} height={720} className="w-full object-contain relative z-10 hidden dark:block logo-dark" />

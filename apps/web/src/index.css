@@ -963,9 +963,10 @@
 
   /* ── Float (generic, used elsewhere) ────────────────────── */
   @keyframes float {
-    0%, 100% { transform: translateY(0)   rotate(0deg); }
-    33%       { transform: translateY(-9px) rotate(0.4deg); }
-    66%       { transform: translateY(-4px) rotate(-0.4deg); }
+    /* حركة رأسية فقط: الدوران كان يُعيد تحجيم الشعار كصورة نقطية فتظهر حوافه مبكسلة */
+    0%, 100% { transform: translateY(0); }
+    33%       { transform: translateY(-9px); }
+    66%       { transform: translateY(-4px); }
   }
   .float { animation: float 4.5s ease-in-out infinite; }
 
