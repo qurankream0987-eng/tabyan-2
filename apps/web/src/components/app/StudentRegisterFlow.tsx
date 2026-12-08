@@ -357,7 +357,7 @@ export default function StudentRegisterFlow({
     sessionStorage.setItem("tabyan.googleState", state);
     const params = new URLSearchParams({
       client_id: clientId,
-      redirect_uri: googleClient.data?.redirectUri || "https://tibyanquran.com/api/auth/google/callback",
+      redirect_uri: googleClient.data?.redirectUri || "https://www.tibyanquran.com/api/auth/google/callback",
       response_type: "code",
       scope: "openid email profile",
       state,

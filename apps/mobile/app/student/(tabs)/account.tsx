@@ -8,6 +8,7 @@ import { toast } from "../../../lib/toast";
 import { trpc } from "../../../lib/trpc";
 import { palette, useTheme } from "../../../lib/theme";
 import { userFacingErrorMessage } from "../../../lib/user-facing-error";
+import { BiometricSetting } from "../../../components/account/biometric-setting";
 
 // نفس صفحة «حسابي» على الموقع (StudentAccount): الملف، التقدم، المكتبة، الإعدادات، الحذف، الخروج.
 
@@ -182,6 +183,7 @@ export default function Account() {
         <Divider />
         <Toggle label="أصوات التنبيه أثناء التسميع" desc="إشارات هادئة للجاهزية والخطأ المؤكد والتصحيح وإكمال الآية وإنهاء التسميع" checked={cuesEnabled} onChange={toggleCues} showStatus />
         <Divider />
+        <BiometricSetting accountId={me.data?.id} />
         {settingsQuery.error ? <ErrorState message="تعذر تحميل التفضيلات." onRetry={() => void settingsQuery.refetch()} /> : (
           <>
             <Toggle label="آية اليوم" desc="يومياً 6:00 صباحاً" checked={s?.ayahNotification ?? true} onChange={(v) => setSetting({ ayahNotification: v })} disabled={busy} showStatus />

@@ -68,7 +68,7 @@ vi.mock("@workspace/db", () => {
     new Proxy({ __table: name }, { get: (t: any, p) => (p in t ? t[p] : `${name}.${String(p)}`) });
   const names = [
     "adminNotificationsSent", "adminSessions", "assessmentAttempts", "assessmentQuestions",
-    "assessments", "auditLogs", "authTokens", "bookmarks", "books", "evaluations",
+    "assessments", "auditLogs", "authTokens", "biometricDevices", "bookmarks", "books", "evaluations",
     "accountDeletionRequests", "privateMediaDeletionJobs", "userStorageObjects",
     "fatwaAnswers", "fatwaQuestions", "fatwaRatings", "levels", "muftiAssignments",
     "notifications", "promotionRequests", "qiraatCertificates", "recordings", "sessions", "sessionParticipants",
@@ -87,6 +87,7 @@ import {
   accountDeletionRequests,
   adminSessions,
   authTokens,
+  biometricDevices,
   auditLogs,
   privateMediaDeletionJobs,
   studentPasswordLoginAttempts,
@@ -501,6 +502,7 @@ describe("admin.accountResetPassword — إعادة تعيين كلمة السر
     const hash = userUpdate?.values.passwordHash as string;
     expect(await bcrypt.compare("abcd1234", hash)).toBe(true);
     expect(deleted.some((d) => d.table === authTokens)).toBe(true);
+    expect(updated.some((u) => u.table === biometricDevices && u.values.revokedAt instanceof Date)).toBe(true);
     expect(inserted.find((i) => i.table === auditLogs)?.values.action).toBe("reset_account_password");
   });
 });
@@ -515,6 +517,7 @@ describe("admin.accountTerminateSessions — إنهاء الجلسات", () => {
     expect(updated.some((u) => u.table === adminSessions && u.values.isActive === false)).toBe(true);
     expect(deleted.some((d) => d.table === authTokens)).toBe(true);
     expect(updated.some((u) => u.table === users)).toBe(false);
+    expect(updated.some((u) => u.table === biometricDevices && u.values.revokedAt instanceof Date)).toBe(true);
     expect(inserted.find((i) => i.table === auditLogs)?.values.action).toBe("terminate_account_sessions");
   });
 });

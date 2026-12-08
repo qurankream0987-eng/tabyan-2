@@ -18,7 +18,9 @@ import { ThemeProvider, useTheme } from "../lib/theme";
 import { TRPCProvider } from "../lib/trpc";
 import { AuthProvider, navigateToWelcome, useAuth } from "../lib/auth";
 import { usePushNotifications } from "../lib/notifications/push";
+import { useAdhkarReminders } from "../lib/notifications/adhkar-reminders";
 import { usePathname, useRouter } from "expo-router";
+import { OtaUpdateNotice } from "../components/app/OtaUpdateNotice";
 import TabyanSplash from "../components/app/TabyanSplash";
 import IOSSplash from "../components/app/IOSSplash";
 import IOSStartupFailure from "../components/app/IOSStartupFailure";
@@ -46,6 +48,8 @@ function AppShell({ onStartupComplete, onStartupFailure }: { onStartupComplete: 
   const router = useRouter();
   // Push: this phone receives the account's notifications; a tap opens the right page.
   usePushNotifications(token, role);
+  // Morning/evening adhkar: scheduled locally from the student's prayer times.
+  useAdhkarReminders(token, role);
   const pathname = usePathname();
   const previousToken = useRef<string | null>(null);
   const hydrated = useRef(false);
@@ -121,6 +125,7 @@ function AppShell({ onStartupComplete, onStartupFailure }: { onStartupComplete: 
           <Stack screenOptions={{ headerShown: false, animation: "fade" }} />
         </View></IOSWelcomeLogoVisible.Provider> : <Stack screenOptions={{ headerShown: false, animation: "fade" }} />}
       </SafeAreaView>
+      <OtaUpdateNotice splashVisible={showStartupSplash} />
       {showStartupSplash && (Platform.OS === "ios" ? (
         <IOSSplash
           active={splashStarted}

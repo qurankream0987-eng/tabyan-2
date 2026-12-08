@@ -1,9 +1,10 @@
 import * as Crypto from "expo-crypto";
 import * as WebBrowser from "expo-web-browser";
 
-export const GOOGLE_REDIRECT_URI = "https://tibyanquran.com/api/auth/google/callback";
+/** Fallback only: the server's auth.googleClient gives the redirect it exchanges codes with. */
+export const GOOGLE_REDIRECT_URI = "https://www.tibyanquran.com/api/auth/google/callback";
 
-export type GoogleCompletion = { ticket: string; fullName: string; email: string };
+export type GoogleCompletion = { ticket: string; fullName: string; email: string; provider?: "google" | "apple" };
 
 export type GoogleSignInResult =
   | { status: "login"; token: string; role: string; name: string }

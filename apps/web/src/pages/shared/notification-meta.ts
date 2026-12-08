@@ -41,6 +41,21 @@ export const NOTIF_TYPE_META: Record<string, NotifTypeMeta> = {
     bg: "bg-gold/15 text-gold-dark dark:text-gold",
     chipBg: "bg-gold/15 text-gold-dark dark:text-gold",
   },
+  hadith_day: {
+    label: "حديث اليوم", icon: "books",
+    bg: "bg-gold/15 text-gold-dark dark:text-gold",
+    chipBg: "bg-gold/15 text-gold-dark dark:text-gold",
+  },
+  benefit: {
+    label: "فائدة", icon: "books",
+    bg: "bg-gold/15 text-gold-dark dark:text-gold",
+    chipBg: "bg-gold/15 text-gold-dark dark:text-gold",
+  },
+  occasion: {
+    label: "مناسبة إسلامية", icon: "moon",
+    bg: "bg-burgundy/10 text-burgundy dark:bg-gold/10",
+    chipBg: "bg-burgundy/10 text-burgundy dark:bg-gold/15",
+  },
   payment: {
     label: "مدفوعات", icon: "file-text",
     bg: "bg-sky-500/10 text-sky-600 dark:text-sky-400",

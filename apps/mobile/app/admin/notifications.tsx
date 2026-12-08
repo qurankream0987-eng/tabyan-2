@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useRouter } from "expo-router";
 import { AdminFrame, AdminSelect } from "../../components/admin/admin-common";
 import { AdminSheet, FormError, SheetFooter, useAdminFeedback, useDirtyState } from "../../components/admin/admin-ui";
 import { Badge, Button, Card, EmptyState, ErrorState, Icon, LoadingState } from "../../components/ui";
@@ -44,6 +45,7 @@ type Picked = { id: string; fullName: string };
 
 export default function Notifications() {
   const { colors } = useTheme();
+  const router = useRouter();
   const api = trpc.admin;
   const utils = trpc.useUtils();
   const [tab, setTab] = useState<Tab>("create");
@@ -109,6 +111,7 @@ export default function Notifications() {
 
   return (
     <AdminFrame title="مركز الإشعارات">
+      <Button label="الإشعارات التلقائية" icon="bell" variant="secondary" style={styles.autoLink} onPress={() => router.push("/admin/auto-notifications" as never)} />
       <View style={styles.tabs}>
         {([["create", "إنشاء"], ["log", "السجل"], ["recurring", "المتكررة"]] as const).map(([key, label]) => (
           <Pressable key={key} onPress={() => setTab(key)} style={[styles.tab, { backgroundColor: tab === key ? colors.primary : colors.input }]}>
@@ -198,6 +201,7 @@ export default function Notifications() {
 }
 
 const styles = StyleSheet.create({
+  autoLink: { marginBottom: 10 },
   tabs: { flexDirection: "row-reverse", gap: 8, marginBottom: 12 },
   tab: { flex: 1, paddingVertical: 11, borderRadius: 14, alignItems: "center" },
   tabText: { fontFamily: "IBMPlexSansArabic_700Bold", fontSize: 12 },

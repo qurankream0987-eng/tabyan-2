@@ -8,6 +8,7 @@ import { useTheme, palette } from "../../lib/theme";
 import { TeacherScreen } from "../../components/teacher/teacher-screen";
 import { toast } from "../../lib/toast";
 import { userFacingErrorMessage } from "../../lib/user-facing-error";
+import { BiometricSetting } from "../../components/account/biometric-setting";
 import { isValidPersonName, normalizePersonName } from "@workspace/tabyan-domain/input-normalization";
 
 const VIDEO_QUALITY = ["360p", "480p", "720p", "1080p"] as const;
@@ -130,6 +131,7 @@ export default function Settings() {
       <Card>
         <Text style={[styles.sectionHeading, { color: colors.primary }]}>الإشعارات والمظهر</Text>
         <ThemePreferencePicker />
+        <BiometricSetting accountId={me.data?.id} />
         <Toggle label="الإشعارات" value={settings.notificationsEnabled ?? true} pending={pendingKey === "notificationsEnabled"} onChange={(value) => void saveSetting("notificationsEnabled", value)} />
         <Toggle label="الصوت" value={settings.soundEnabled ?? true} pending={pendingKey === "soundEnabled"} onChange={(value) => void saveSetting("soundEnabled", value)} />
         <Toggle label="الاهتزاز" value={settings.vibrationEnabled ?? true} pending={pendingKey === "vibrationEnabled"} onChange={(value) => void saveSetting("vibrationEnabled", value)} />

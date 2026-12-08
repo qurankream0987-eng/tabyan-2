@@ -28,6 +28,7 @@ describe("Supervision Web/Mobile contract coverage (not device acceptance)", () 
     ["AdminPromotions", "promotions"], ["AdminQiraat", "qiraat"], ["AdminSettings", "settings"],
     ["AdminHome", "index"], ["AdminAnalytics", "analytics"], ["AdminAuditLog", "audit-log"],
     ["AdminNotifications", "notifications"], ["AdminSessionsMonitoring", "sessions-monitoring"],
+    ["AdminAutoNotifications", "auto-notifications"],
   ];
   for (const [webName, mobileName] of pairs) it(`${mobileName} exposes the Web query/mutation surface`, () => {
     expect(endpoints(mobile(`admin/${mobileName}`))).toEqual(endpoints(web(webName)));

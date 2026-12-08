@@ -24,6 +24,8 @@ export const users = pgTable("users", {
   emailVerified: boolean("email_verified").notNull().default(false),
   // ربط Google للطلاب — sub المُتحقق منه خادمياً فقط؛ nullable+unique (الفهرس ضمن القيد) ولا يؤثر على المستخدمين الحاليين
   googleId: varchar("google_id", { length: 255 }).unique(),
+  // ربط Sign in with Apple — sub من identity token المُتحقق خادمياً. nullable+unique ولا يغيّر الحسابات الحالية.
+  appleId: varchar("apple_id", { length: 255 }).unique(),
   // ربط Replit Auth (Google عبر Replit) للطلاب — sub من id_token المُتحقق خادمياً (iss=https://replit.com/oidc)؛
   // عمود مستقل لأن معرف Replit ليس معرف Google. nullable+unique ولا يؤثر على المستخدمين الحاليين
   replitAuthSub: varchar("replit_auth_sub", { length: 255 }).unique(),
@@ -576,6 +578,65 @@ export const notificationSettings = pgTable("notification_settings", {
   pushEnabled: boolean("push_enabled").notNull().default(true),
   soundEnabled: boolean("sound_enabled").notNull().default(true),
   vibrationEnabled: boolean("vibration_enabled").notNull().default(true),
+  /** Morning and evening adhkar reminders, scheduled on the phone itself from the prayer times. */
+  adhkarReminders: boolean("adhkar_reminders").notNull().default(true),
+  /** Hadith and benefit series sent by the admin («حديث اليوم», «فائدة»). */
+  hadithOfDay: boolean("hadith_of_day").notNull().default(true),
+  /** Islamic occasions: Ramadan, the two Eids, Arafah, Ashura, the white days, Friday. */
+  occasions: boolean("occasions").notNull().default(true),
+  updatedAt: updatedAt(),
+});
+
+/**
+ * A rotating series of notifications («حديث اليوم», «آية اليوم», «فائدة»): every period the next
+ * item goes to the audience, at a Kuwait hour. When the items run out it starts over or stops.
+ */
+export const notificationSeries = pgTable("notification_series", {
+  id: id(),
+  title: varchar("title", { length: 120 }).notNull(),
+  /** The notification type, which decides the user setting it follows. */
+  notificationType: varchar("notification_type", { length: 30 }).$type<"hadith_day" | "ayah_day" | "benefit">().notNull(),
+  frequency: varchar("frequency", { length: 16 }).$type<"daily" | "every_2_days" | "weekly">().notNull().default("daily"),
+  /** Hour of the day in Kuwait time (UTC+3). */
+  sendHour: integer("send_hour").notNull().default(8),
+  /** Day of the week for a weekly series (0 = Sunday … 6 = Saturday). */
+  weekday: integer("weekday"),
+  audienceType: varchar("audience_type", { length: 20 }).$type<"all_users" | "all_students" | "all_teachers">().notNull().default("all_users"),
+  onFinish: varchar("on_finish", { length: 10 }).$type<"repeat" | "stop">().notNull().default("repeat"),
+  isActive: boolean("is_active").notNull().default(false),
+  /** Position (0-based, in item order) of the item the next send uses. */
+  nextIndex: integer("next_index").notNull().default(0),
+  lastSentAt: timestamp("last_sent_at"),
+  sentCount: integer("sent_count").notNull().default(0),
+  createdBy: varchar("created_by", { length: 36 }).references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const notificationSeriesItems = pgTable("notification_series_items", {
+  id: id(),
+  seriesId: varchar("series_id", { length: 36 }).notNull().references(() => notificationSeries.id, { onDelete: "cascade" }),
+  position: integer("position").notNull(),
+  text: text("text").notNull(),
+  /** Where it is from, e.g. «رواه البخاري». */
+  source: varchar("source", { length: 200 }),
+  createdAt: createdAt(),
+}, (t) => [index("idx_series_items_series").on(t.seriesId, t.position)]);
+
+/**
+ * The admin's copy of each Islamic occasion notification. The occasions and their Hijri dates are
+ * defined in code; a row holds the wording, the hour, on/off, and a date moved for a moon sighting.
+ */
+export const notificationOccasions = pgTable("notification_occasions", {
+  key: varchar("key", { length: 40 }).primaryKey(),
+  title: varchar("title", { length: 200 }).notNull(),
+  body: text("body").notNull(),
+  sendHour: integer("send_hour").notNull(),
+  isActive: boolean("is_active").notNull(),
+  /** Kuwait date (YYYY-MM-DD) that replaces the computed date of the next occurrence. */
+  overrideDate: varchar("override_date", { length: 10 }),
+  /** Kuwait date (YYYY-MM-DD) of the last send. */
+  lastSentOn: varchar("last_sent_on", { length: 10 }),
   updatedAt: updatedAt(),
 });
 
@@ -824,6 +885,22 @@ export const webauthnCredentials = pgTable("webauthn_credentials", {
   transports: jsonb("transports"),
   createdAt: createdAt(),
 });
+
+/**
+ * Fingerprint / face sign-in on the native app. The phone keeps a random secret in its
+ * secure storage, released only after the OS biometric prompt; the server keeps its hash.
+ * Each sign-in replaces the secret (a copied one stops working), and a device can be revoked.
+ */
+export const biometricDevices = pgTable("biometric_devices", {
+  id: id(),
+  userId: varchar("user_id", { length: 36 }).notNull().references(() => users.id, { onDelete: "cascade" }),
+  secretHash: varchar("secret_hash", { length: 64 }).notNull(),
+  platform: varchar("platform", { length: 10 }).notNull(),
+  deviceName: varchar("device_name", { length: 120 }),
+  lastUsedAt: timestamp("last_used_at"),
+  revokedAt: timestamp("revoked_at"),
+  createdAt: createdAt(),
+}, (t) => [index("idx_biometric_devices_user").on(t.userId)]);
 
 export const webauthnChallenges = pgTable("webauthn_challenges", {
   id: id(),

@@ -8,7 +8,7 @@ import { db } from "@workspace/db";
 import * as schema from "@workspace/db";
 import {
   adminNotificationsSent, adminSessions, assessmentAttempts, assessmentQuestions, assessments,
-  adminLoginAttempts, auditLogs, authTokens, bookmarks, books, evaluations, fatwaAnswers, fatwaQuestions, fatwaRatings,
+  adminLoginAttempts, auditLogs, authTokens, biometricDevices, bookmarks, books, evaluations, fatwaAnswers, fatwaQuestions, fatwaRatings,
   levels, muftiAssignments, notifications, promotionRequests,
   placementAttempts, qiraatCertificates, recordings, sessions, studentProgress, students,
   studentPasswordLoginAttempts, systemSettings, teachers, teacherSettings, users, webauthnChallenges,
@@ -16,6 +16,7 @@ import {
 } from "@workspace/db";
 import { categoryEnum } from "./fatwa";
 import { BROADCAST_AUDIENCES, dispatchBroadcast } from "../lib/admin-broadcast";
+import { adminContentProcedures } from "./admin-content";
 import {
   enqueueAccountDeletionMedia,
   masterPasswordSchema,
@@ -144,6 +145,7 @@ const PLACEMENT_PATH_LABELS: Record<string, string> = {
 };
 
 export const adminRouter = createRouter({
+  ...adminContentProcedures,
   // ---------- KPIs ----------
   kpis: adminProcedure.query(async () => {
     const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
@@ -1770,6 +1772,8 @@ export const adminRouter = createRouter({
           await tx.update(adminSessions).set({ isActive: false }).where(eq(adminSessions.userId, input.userId));
           await tx.delete(authTokens).where(eq(authTokens.userId, input.userId));
         }
+        // Fingerprint/face sign-in on the account's phones ends with the old password.
+        await tx.update(biometricDevices).set({ revokedAt: new Date() }).where(eq(biometricDevices.userId, input.userId));
         await tx.insert(auditLogs).values({
           id: crypto.randomUUID(), adminId: ctx.user.id, action: "reset_account_password",
           targetType: "user", targetId: input.userId, details: { username: target.username },
@@ -1793,6 +1797,7 @@ export const adminRouter = createRouter({
         }
         await tx.update(adminSessions).set({ isActive: false }).where(eq(adminSessions.userId, input.userId));
         await tx.delete(authTokens).where(eq(authTokens.userId, input.userId));
+        await tx.update(biometricDevices).set({ revokedAt: new Date() }).where(eq(biometricDevices.userId, input.userId));
         await tx.insert(auditLogs).values({
           id: crypto.randomUUID(), adminId: ctx.user.id, action: "terminate_account_sessions",
           targetType: "user", targetId: input.userId, details: { username: target.username },

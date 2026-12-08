@@ -29,6 +29,7 @@ export const adminRoutes = [
   ["students-review", "مراجعة الطلاب", "video"], ["fatwas", "الفتاوى", "scale"],
   ["muftis", "المفتون", "bookmark"], ["assessments", "التقييمات", "clipboard"],
   ["analytics", "التحليلات", "chart"], ["notifications", "الإشعارات", "bell"],
+  ["auto-notifications", "الإشعارات التلقائية", "bell"],
   ["inbox", "صندوق الوارد", "mail"], ["audit-log", "سجل التدقيق", "clipboard"], ["settings", "الإعدادات", "settings"],
 ] as const;
 

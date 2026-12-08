@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { trpc } from "@/providers/trpc";
 import GlassCard from "@/components/GlassCard";
 import { AdminErrorState, StickyFormFooter } from "@/components/admin/AdminUi";
@@ -98,7 +99,12 @@ export default function AdminNotifications() {
 
   return (
     <div className="space-y-4 page-enter">
-      <h1 className="font-amiri text-2xl text-burgundy flex items-center gap-2"><Icon name="bell" size={24} />مركز الإشعارات</h1>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <h1 className="font-amiri text-2xl text-burgundy flex items-center gap-2"><Icon name="bell" size={24} />مركز الإشعارات</h1>
+        <Link to="/admin/auto-notifications" className="inline-flex items-center gap-1.5 rounded-xl bg-burgundy/10 text-burgundy px-3 py-2 font-readex text-xs hover:bg-burgundy/15 transition">
+          <Icon name="refresh" size={14} />الإشعارات التلقائية
+        </Link>
+      </div>
       <div className="flex gap-2">
         {([["create", "إنشاء"], ["log", "السجل"], ["recurring", "المتكررة"]] as const).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={`flex-1 py-2 rounded-xl font-readex text-sm transition ${tab === k ? "bg-burgundy text-white" : "bg-burgundy/10 text-burgundy"}`}>{l}</button>

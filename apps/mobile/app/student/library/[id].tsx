@@ -76,10 +76,12 @@ export default function Book() {
       if (book.isDownloaded) {
         await removeLibraryDownload(book.id);
         setLocalDownload(null);
+        await toggleDownload.mutateAsync({ bookId: book.id });
       } else {
         setLocalDownload(await downloadLibraryPdf(book.id, source));
+        // The download request already records the book. Toggling here would delete that record.
+        await query.refetch();
       }
-      await toggleDownload.mutateAsync({ bookId: book.id });
     } catch (cause) {
       setActionError(userFacingErrorMessage(cause, "تعذر تنزيل الملف. حاول مرة أخرى."));
     } finally {

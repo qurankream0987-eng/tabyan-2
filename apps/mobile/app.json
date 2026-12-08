@@ -12,7 +12,8 @@
       "supportsTablet": false,
       "bundleIdentifier": "app.replit.tbyan",
       "googleServicesFile": "./GoogleService-Info.plist",
-      "buildNumber": "6",
+      "buildNumber": "20",
+      "usesAppleSignIn": true,
       "infoPlist": {
         "CFBundleDisplayName": "تبيان",
         "ITSAppUsesNonExemptEncryption": false,
@@ -24,6 +25,11 @@
     },
     "android": {
       "package": "com.tabyan.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "monochromeImage": "./assets/images/adaptive-icon-monochrome.png",
+        "backgroundColor": "#4C091B"
+      },
       "googleServicesFile": "./google-services.json",
       "blockedPermissions": ["android.permission.READ_MEDIA_VISUAL_USER_SELECTED"],
       "versionCode": 1,
@@ -66,6 +72,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/images/notification-icon.png",
           "color": "#7A0E2A"
         }
       ],
@@ -78,6 +85,13 @@
         }
       ],
       "expo-font",
+      "expo-apple-authentication",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "يستخدم تبيان Face ID لتسجيل دخولك بسرعة وأمان بدل كتابة كلمة السر."
+        }
+      ],
       [
         "expo-splash-screen",
         {
@@ -127,10 +141,10 @@
       ]
     ],
     "extra": {
-      "productionDomain": "tibyanquran.com",
-      "privacyUrl": "https://tibyanquran.com/privacy",
-      "termsUrl": "https://tibyanquran.com/terms",
-      "supportUrl": "https://tibyanquran.com/support",
+      "productionDomain": "www.tibyanquran.com",
+      "privacyUrl": "https://www.tibyanquran.com/privacy",
+      "termsUrl": "https://www.tibyanquran.com/terms",
+      "supportUrl": "https://www.tibyanquran.com/support",
       "eas": {
         "projectId": "bcac43ba-905a-4b13-a834-b36051da4da6"
       }
@@ -142,6 +156,9 @@
       "policy": "appVersion"
     },
     "updates": {
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
       "url": "https://u.expo.dev/bcac43ba-905a-4b13-a834-b36051da4da6"
     }
   }

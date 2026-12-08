@@ -34,6 +34,9 @@ const settingsInput = z.object({
   pushEnabled: z.boolean().optional(),
   soundEnabled: z.boolean().optional(),
   vibrationEnabled: z.boolean().optional(),
+  adhkarReminders: z.boolean().optional(),
+  hadithOfDay: z.boolean().optional(),
+  occasions: z.boolean().optional(),
 });
 
 function startOfToday(): Date {

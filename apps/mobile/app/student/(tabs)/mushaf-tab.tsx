@@ -18,6 +18,7 @@ const FEATURES: { icon: SvgIconName; label: string; href: string | null }[] = [
   { icon: "quran", label: "القرآن الكريم", href: null },
   { icon: "mosque", label: "مواقيت الصلاة", href: "/student/prayer-times" },
   { icon: "map-pin", label: "اتجاه القبلة", href: "/student/qibla" },
+  { icon: "sun", label: "أذكار الصباح والمساء", href: "/student/adhkar" },
 ];
 
 /** The web MushafFahd index: feature tiles, continue-reading card, and surah / juz / bookmark lists. */

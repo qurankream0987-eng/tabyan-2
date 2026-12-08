@@ -52,9 +52,13 @@ export const expectedPublicTables = new Set([
   "auth_tokens",
   "webauthn_credentials",
   "webauthn_challenges",
+  "biometric_devices",
   "recitation_assignments",
   "recitation_sessions",
   "placement_attempts",
   "recitation_training_consents",
   "push_devices",
+  "notification_series",
+  "notification_series_items",
+  "notification_occasions",
 ]);

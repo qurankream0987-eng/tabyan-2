@@ -352,7 +352,7 @@ export function Badge({ label, tone = "gold", style }: { label: string; tone?: B
     live: { bg: colors.primary, fg: colors.primaryText },
   };
   const { bg, fg } = palettes[tone];
-  return <View style={[styles.badge, { backgroundColor: bg }, style]}><Text numberOfLines={1} style={[styles.badgeText, { color: fg }]}>{label}</Text></View>;
+  return <View style={[styles.badge, { backgroundColor: bg }, style]}><Text numberOfLines={1} style={[styles.badgeText, { color: fg }]}>{label.replace(/ /g, " ")}</Text></View>;
 }
 
 export function FeatureTile({ title, description, icon, onPress, accent = false, style }: { title: string; description?: string; icon: string; onPress: () => void; accent?: boolean; style?: StyleProp<ViewStyle> }) {
@@ -406,7 +406,7 @@ const styles = StyleSheet.create({
   emptyTitle: { fontFamily: "Amiri_700Bold", fontSize: 22, lineHeight: 34, textAlign: "center" },
   emptyDescription: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 13, lineHeight: 23, textAlign: "center", marginBottom: 4 },
   badge: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999, alignSelf: "flex-start" },
-  badgeText: { fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 11 },
+  badgeText: { fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 11, paddingHorizontal: 2 },
   tile: { minHeight: 76, borderRadius: 22, borderWidth: 1, padding: 14, marginBottom: 10, flexDirection: "row-reverse", alignItems: "center", gap: 12, shadowOpacity: 0.12, shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 2 },
   tileIcon: { width: 44, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   tileBody: { flex: 1, minWidth: 0 },

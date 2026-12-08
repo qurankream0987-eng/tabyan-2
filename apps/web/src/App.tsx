@@ -89,6 +89,7 @@ const AdminMuftis = lazy(() => import("@/pages/admin/AdminMuftis"));
 const AdminAssessments = lazy(() => import("@/pages/admin/AdminAssessments"));
 const AdminAnalytics = lazy(() => import("@/pages/admin/AdminAnalytics"));
 const AdminNotifications = lazy(() => import("@/pages/admin/AdminNotifications"));
+const AdminAutoNotifications = lazy(() => import("@/pages/admin/AdminAutoNotifications"));
 const AdminSessionsMonitoring = lazy(() => import("@/pages/admin/AdminSessionsMonitoring"));
 const AdminSessionRoom = lazy(() => import("@/pages/admin/AdminSessionRoom"));
 const AdminSettings = lazy(() => import("@/pages/admin/AdminSettings"));
@@ -251,6 +252,7 @@ export default function App() {
                 <Route path="assessments" element={<AdminAssessments />} />
                 <Route path="analytics" element={<AdminAnalytics />} />
                 <Route path="notifications" element={<AdminNotifications />} />
+                <Route path="auto-notifications" element={<AdminAutoNotifications />} />
                 <Route path="inbox" element={<Notifications base="/admin" navPath="/admin/inbox" />} />
                 <Route path="inbox/settings" element={<NotificationSettings base="/admin" navPath="/admin/inbox" />} />
                 <Route path="inbox/:id" element={<NotificationDetails base="/admin" navPath="/admin/inbox" />} />

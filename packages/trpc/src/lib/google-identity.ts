@@ -5,7 +5,9 @@ import { db, authTokens, users } from "@workspace/db";
 
 const GOOGLE_CERTS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
-export const GOOGLE_REDIRECT_URI = "https://tibyanquran.com/api/auth/google/callback";
+// www is served by Railway directly; the bare domain goes through a separate proxy.
+export const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI?.trim() || "https://www.tibyanquran.com/api/auth/google/callback";
+const WEB_ORIGIN = new URL(GOOGLE_REDIRECT_URI).origin;
 const TICKET_TTL_MS = 30 * 60 * 1000;
 const CERT_TTL_MS = 60 * 60 * 1000;
 
@@ -154,12 +156,13 @@ export function readGoogleTicket(ticket: string): GoogleProfile {
     throw new TRPCError({ code: "BAD_REQUEST", message: "انتهت خطوة جوجل — ابدأ المتابعة بجوجل من جديد" });
   }
   const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+    provider?: string;
     sub?: string;
     email?: string;
     name?: string;
     exp?: number;
   };
-  if (!data.sub || !data.email || !data.exp || data.exp <= Date.now()) {
+  if (data.provider === "apple" || !data.sub || !data.email || !data.exp || data.exp <= Date.now()) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "انتهت خطوة جوجل — ابدأ المتابعة بجوجل من جديد" });
   }
   return { sub: data.sub, email: data.email, name: data.name ?? "" };
@@ -212,5 +215,5 @@ export function googleReturnUrl(state: string, payload: Record<string, string>):
     return `tabyan://auth/google?${query.toString()}`;
   }
   const hash = encodeURIComponent(JSON.stringify({ ...payload, state }));
-  return `https://tibyanquran.com/#google=${hash}`;
+  return `${WEB_ORIGIN}/#google=${hash}`;
 }

@@ -27,6 +27,7 @@ const LINKS: { to: string; label: string; icon: IconName; exact?: boolean }[] = 
   { to: "/admin/assessments",     label: "منشئ التقييمات",    icon: "clipboard"    },
   { to: "/admin/analytics",       label: "التحليلات",         icon: "chart"        },
   { to: "/admin/notifications",   label: "مركز الإشعارات",    icon: "bell"         },
+  { to: "/admin/auto-notifications", label: "الإشعارات التلقائية", icon: "refresh"    },
   { to: "/admin/audit-log",       label: "سجل التدقيق",       icon: "clipboard"    },
   { to: "/admin/settings",        label: "الإعدادات",         icon: "settings"     },
   { to: "/support",                label: "فريق دعم تبيان",     icon: "help"         },

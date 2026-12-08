@@ -28,5 +28,16 @@
         "EXPO_PUBLIC_WS_ORIGIN": "wss://tibyanquran.com"
       }
     }
+  },
+  "submit": {
+    "production": {
+      "ios": {
+        "ascAppId": "6802169551",
+        "appleTeamId": "4G337NR396",
+        "ascApiKeyPath": "C:/Users/abdel/OneDrive/Desktop/AuthKey_LMZ4KH7MPS.p8",
+        "ascApiKeyIssuerId": "a5be6a22-a4f1-469e-a257-eae8474973e6",
+        "ascApiKeyId": "LMZ4KH7MPS"
+      }
+    }
   }
 }

@@ -301,6 +301,7 @@ export const DEMO_NOTIF_FEED: DemoFeedNotification[] = [
 export const DEMO_NOTIF_SETTINGS = {
   sessionReminders: true, sessionChanges: true, evaluations: true, achievements: true,
   announcements: true, ayahOfDay: true, payments: false,
+  adhkarReminders: true, hadithOfDay: true, occasions: true,
   dndDuringPrayer: true, dndDuringSession: true,
   pushEnabled: true, soundEnabled: true, vibrationEnabled: false,
   reminderBeforeMinutes: 15, ayahDeliveryTime: "05:30",

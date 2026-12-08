@@ -7,6 +7,7 @@ import {
   Image,
   Keyboard,
   Modal as NativeModal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -24,7 +25,10 @@ import { userFacingErrorDetails } from "../../lib/user-facing-error";
 import { toast } from "../../lib/toast";
 import { detectCountry } from "../../lib/account/detect-country";
 import { openGoogleSignIn, takeGoogleCompletion } from "../../lib/account/google-sign-in";
+import { openAppleSignIn } from "../../lib/account/apple-sign-in";
 import { GoogleButton, OrDivider } from "../../components/auth/google-button";
+import { AppleAuthButton } from "../../components/auth/apple-button";
+import { BirthdatePicker, type BirthdatePickerHandle } from "../../components/auth/birthdate-picker";
 import { registrationProgress, studentRegistrationFlow } from "../../lib/account/registration-steps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -202,19 +206,21 @@ export default function Register() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [googleTicket, setGoogleTicket] = useState("");
-  // Google's name already has the three parts registration asks for: its step is skipped.
-  const [googleSkipName, setGoogleSkipName] = useState(false);
+  const [appleTicket, setAppleTicket] = useState("");
+  // A provider name that already has the three parts registration asks for skips that step.
+  const [providerSkipName, setProviderSkipName] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [appleBusy, setAppleBusy] = useState(false);
   const [error, setError] = useState("");
   const [locating, setLocating] = useState(false);
-  const registrationFieldRefs = useRef<Partial<Record<StudentRegistrationField, TextInput | View | null>>>({});
-  const dateMonthRef = useRef<TextInput | null>(null);
-  const dateYearRef = useRef<TextInput | null>(null);
+  const registrationFieldRefs = useRef<Partial<Record<StudentRegistrationField, TextInput | View | BirthdatePickerHandle | null>>>({});
   const confirmPasswordRef = useRef<TextInput | null>(null);
   const checkPhone = trpc.auth.checkPhone.useMutation();
   const completeProfile = trpc.auth.completeProfile.useMutation();
   const googleClient = trpc.auth.googleClient.useQuery();
-  const busy = checkPhone.isPending || completeProfile.isPending || googleBusy;
+  const appleContinue = trpc.auth.appleContinue.useMutation();
+  const busy = checkPhone.isPending || completeProfile.isPending || googleBusy || appleBusy;
+  const socialTicket = googleTicket || appleTicket;
   const birthDate = dobY && dobM && dobD ? `${dobY}-${dobM.padStart(2, "0")}-${dobD.padStart(2, "0")}` : "";
   const age = useMemo(() => getStudentRegistrationAge(birthDate), [birthDate]);
   const phoneValidationError = phoneHasInvalidCharacters
@@ -230,28 +236,65 @@ export default function Register() {
     password,
     confirmPassword,
     email,
-    googleAccount: !!googleTicket,
+    googleAccount: !!socialTicket,
   };
   const serverError = completeProfile.error ? userFacingErrorDetails(completeProfile.error, "تعذر إنشاء الحساب. حاول مرة أخرى.") : null;
   const visibleError = error || serverError?.message || "";
 
+  const applyExternalAccount = (pending: { ticket: string; fullName: string; email: string; provider?: "google" | "apple" }) => {
+    const apple = pending.provider === "apple";
+    setAppleTicket(apple ? pending.ticket : "");
+    setGoogleTicket(apple ? "" : pending.ticket);
+    const providerName = normalizedStudentRegistrationName(pending.fullName);
+    setFullName(providerName);
+    setEmail(pending.email);
+    const nameReady = !validateStudentRegistrationStep("name", {
+      fullName: providerName, birthDate: "", phoneError: null, inSchool: null, schoolStage: null,
+      schoolGrade: "", password: "", confirmPassword: "", email: pending.email, googleAccount: true,
+    });
+    setProviderSkipName(nameReady);
+    setStep(nameReady ? "birthdate" : "name");
+    setError("");
+  };
+
   useFocusEffect(useCallback(() => {
     const pending = takeGoogleCompletion();
     if (!pending) return;
-    setGoogleTicket(pending.ticket);
-    const googleName = normalizedStudentRegistrationName(pending.fullName);
-    setFullName(googleName);
-    setEmail(pending.email);
-    // Google gives the name and a verified email; the password is not needed. A complete
-    // name goes straight to the birth date, a short one opens the name step to finish it.
-    const nameReady = !validateStudentRegistrationStep("name", {
-      fullName: googleName, birthDate: "", phoneError: null, inSchool: null, schoolStage: null,
-      schoolGrade: "", password: "", confirmPassword: "", email: pending.email, googleAccount: true,
-    });
-    setGoogleSkipName(nameReady);
-    setStep(nameReady ? "birthdate" : "name");
-    setError("");
+    applyExternalAccount(pending);
   }, []));
+
+  const continueWithApple = async () => {
+    setAppleBusy(true);
+    setError("");
+    try {
+      const credential = await openAppleSignIn();
+      if (credential.status === "cancelled") return;
+      if (credential.status === "error") {
+        setError(credential.message);
+        return;
+      }
+      const result = await appleContinue.mutateAsync({
+        identityToken: credential.identityToken,
+        rawNonce: credential.rawNonce,
+        fullName: credential.fullName || undefined,
+      });
+      if (result.status === "login") {
+        const role = result.role === "teacher" ? "teacher" : "student";
+        await signIn(result.token, role, result.name);
+        router.replace(role === "teacher" ? "/teacher" : "/student/home");
+        return;
+      }
+      if (result.status === "complete") {
+        applyExternalAccount({ ...result, provider: "apple" });
+        return;
+      }
+      setError(result.message);
+    } catch (caught) {
+      setError(userFacingErrorDetails(caught, "تعذر الدخول بأبل").message);
+    } finally {
+      setAppleBusy(false);
+    }
+  };
 
   const continueWithGoogle = async () => {
     const clientId = googleClient.data?.clientId;
@@ -271,10 +314,7 @@ export default function Register() {
         return;
       }
       if (result.status === "complete") {
-        setGoogleTicket(result.ticket);
-        setFullName(result.fullName);
-        setEmail(result.email);
-        setStep("name");
+        applyExternalAccount({ ...result, provider: "google" });
         return;
       }
       setError(result.message);
@@ -285,7 +325,7 @@ export default function Register() {
     }
   };
   // The web flow ends at a biometric (WebAuthn) step; there is no equivalent here without a native module, so registration ends at the email step.
-  const flow = studentRegistrationFlow(inSchool, googleTicket ? { skipName: googleSkipName } : undefined);
+  const flow = studentRegistrationFlow(inSchool, socialTicket ? { skipName: providerSkipName } : undefined);
   // With Google the school step (out of school) or the grade step is the last one.
   const finishLabel = completeProfile.isPending ? "جارٍ إنشاء الحساب…" : "إنشاء الحساب";
   const progress = step === "choice" ? null : registrationProgress(flow, step);
@@ -303,7 +343,7 @@ export default function Register() {
         target.focus();
         return;
       }
-      const nativeHandle = findNodeHandle(target);
+      const nativeHandle = findNodeHandle(target as TextInput);
       if (nativeHandle !== null) AccessibilityInfo.setAccessibilityFocus(nativeHandle);
     });
   };
@@ -370,12 +410,13 @@ export default function Register() {
         schoolStage: inSchool ? stage ?? undefined : undefined,
         schoolGrade: inSchool ? grade : undefined,
         // A Google account signs in with Google: no Tabyan password is set for it.
-        password: googleTicket ? undefined : password,
-        confirmPassword: googleTicket ? undefined : confirmPassword,
+        password: socialTicket ? undefined : password,
+        confirmPassword: socialTicket ? undefined : confirmPassword,
         role: "student",
         rememberMe: true,
         email: email.trim() ? email.trim().toLowerCase() : undefined,
         googleTicket: googleTicket || undefined,
+        appleTicket: appleTicket || undefined,
       });
       await signIn(result.token, result.role, normalizedName);
       router.replace("/student/home");
@@ -506,10 +547,15 @@ export default function Register() {
               >
                 <Text style={[styles.choiceButtonText, { color: colors.text }]}>التسجيل كطالب جديد</Text>
               </Pressable>
-              {googleClient.data?.clientId ? (
+              {Platform.OS === "ios" || googleClient.data?.clientId ? (
                 <>
                   <OrDivider color={colors.muted} lineColor={colors.border} />
-                  <GoogleButton testID="student-choice-google" busy={googleBusy} disabled={busy} onPress={() => void continueWithGoogle()} />
+                  {Platform.OS === "ios" ? (
+                    <AppleAuthButton testID="student-choice-apple" disabled={busy || appleBusy} onPress={() => void continueWithApple()} />
+                  ) : null}
+                  {googleClient.data?.clientId ? (
+                    <GoogleButton testID="student-choice-google" busy={googleBusy} disabled={busy} onPress={() => void continueWithGoogle()} style={Platform.OS === "ios" ? styles.googleAfterApple : undefined} />
+                  ) : null}
                 </>
               ) : null}
               {visibleError ? <Text style={[styles.error, { color: colors.danger, marginTop: 10 }]}>{visibleError}</Text> : null}
@@ -520,9 +566,11 @@ export default function Register() {
             <>
               <StepHeader
                 title="ما اسمك الكامل؟"
-                subtitle={googleTicket
-                  ? "جوجل أكد الحساب. كمّل البيانات المطلوبة، والحساب مش هيتفتح غير بعد الحفظ."
-                  : "سيظهر اسمك لمعلمك وزملائك في الحلقة — اكتب ثلاثة أسماء، وكل اسم من حرفين فأكثر"}
+                subtitle={appleTicket
+                  ? "أبل أكد الحساب. كمّل البيانات المطلوبة، والحساب مش هيتفتح غير بعد الحفظ."
+                  : googleTicket
+                    ? "جوجل أكد الحساب. كمّل البيانات المطلوبة، والحساب مش هيتفتح غير بعد الحفظ."
+                    : "سيظهر اسمك لمعلمك وزملائك في الحلقة — اكتب ثلاثة أسماء، وكل اسم من حرفين فأكثر"}
               />
               <TextInput
                 ref={(ref) => { registrationFieldRefs.current.fullName = ref; }}
@@ -546,49 +594,23 @@ export default function Register() {
 
           {step === "birthdate" ? (
             <>
-              <StepHeader title="متى وُلدت؟" />
-              <View style={styles.dateRow}>
-                <TextInput
-                  ref={(ref) => { registrationFieldRefs.current.birthDate = ref; }}
-                  value={dobD}
-                  onChangeText={(value) => {
-                    const day = normalizeDigits(value).replace(/\D/g, "").slice(0, 2);
-                    setDobD(day);
-                    const nextDate = dobY && dobM && day ? `${dobY}-${dobM.padStart(2, "0")}-${day.padStart(2, "0")}` : "";
-                    clearErrorWhenStepIsValid("birthdate", { birthDate: nextDate });
-                  }}
-                  placeholder="اليوم" placeholderTextColor={colors.muted} keyboardType="number-pad"
-                  style={[inputStyle(), styles.dateInput]} textAlign="center" returnKeyType="next"
-                  onSubmitEditing={() => dateMonthRef.current?.focus()}
-                />
-                <TextInput
-                  ref={dateMonthRef}
-                  value={dobM}
-                  onChangeText={(value) => {
-                    const month = normalizeDigits(value).replace(/\D/g, "").slice(0, 2);
-                    setDobM(month);
-                    const nextDate = dobY && month && dobD ? `${dobY}-${month.padStart(2, "0")}-${dobD.padStart(2, "0")}` : "";
-                    clearErrorWhenStepIsValid("birthdate", { birthDate: nextDate });
-                  }}
-                  placeholder="الشهر" placeholderTextColor={colors.muted} keyboardType="number-pad"
-                  style={[inputStyle(), styles.dateInput]} textAlign="center" returnKeyType="next"
-                  onSubmitEditing={() => dateYearRef.current?.focus()}
-                />
-                <TextInput
-                  ref={dateYearRef}
-                  value={dobY}
-                  onChangeText={(value) => {
-                    const year = normalizeDigits(value).replace(/\D/g, "").slice(0, 4);
-                    setDobY(year);
-                    const nextDate = year && dobM && dobD ? `${year}-${dobM.padStart(2, "0")}-${dobD.padStart(2, "0")}` : "";
-                    clearErrorWhenStepIsValid("birthdate", { birthDate: nextDate });
-                  }}
-                  placeholder="السنة" placeholderTextColor={colors.muted} keyboardType="number-pad"
-                  style={[inputStyle(), styles.dateInput]} textAlign="center" returnKeyType="next"
-                  onSubmitEditing={() => void next()}
-                />
-              </View>
-              {age !== null && age >= 4 && age <= 100 ? <Text style={[styles.ageHint, { color: colors.primary }]}>العمر: {age} سنة</Text> : null}
+              <StepHeader title="متى وُلدت؟" subtitle="اختر تاريخ ميلادك من العجلات، وسيظهر عمرك قبل المتابعة" />
+              <BirthdatePicker
+                ref={(node) => { registrationFieldRefs.current.birthDate = node; }}
+                year={dobY}
+                month={dobM}
+                day={dobD}
+                hasError={Boolean(visibleError)}
+                onChange={({ year, month, day }) => {
+                  setDobY(year);
+                  setDobM(month);
+                  setDobD(day);
+                  clearErrorWhenStepIsValid("birthdate", {
+                    birthDate: `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`,
+                  });
+                }}
+              />
+              {age !== null && age >= 4 && age <= 100 ? <Text style={[styles.ageHint, { color: colors.primary }]}>العمر: {age} سنة{age >= 40 ? " — مسار تصحيح التلاوة متاح لك 🌟" : ""}</Text> : null}
               {visibleError ? <Text style={[styles.error, { color: colors.danger }]}>{visibleError}</Text> : null}
               {actions("التالي")}
             </>
@@ -659,9 +681,9 @@ export default function Register() {
               }} />
               {visibleError ? <Text style={[styles.error, { color: colors.danger }]}>{visibleError}</Text> : null}
               <Button
-                label={googleTicket && inSchool === false ? finishLabel : "التالي"}
+                label={socialTicket && inSchool === false ? finishLabel : "التالي"}
                 onPress={() => void next()}
-                loading={googleTicket && inSchool === false ? completeProfile.isPending : false}
+                loading={socialTicket && inSchool === false ? completeProfile.isPending : false}
                 style={styles.fullButton}
               />
             </>
@@ -694,7 +716,7 @@ export default function Register() {
                 ))}
               </View>
               {visibleError ? <Text style={[styles.error, { color: colors.danger }]}>{visibleError}</Text> : null}
-              {googleTicket ? actions(finishLabel, next, completeProfile.isPending) : actions("التالي")}
+              {socialTicket ? actions(finishLabel, next, completeProfile.isPending) : actions("التالي")}
             </>
           ) : null}
 
@@ -752,13 +774,13 @@ export default function Register() {
           {step === "email" ? (
             <>
               <StepHeader
-                title={googleTicket ? "بريد حساب جوجل" : "البريد الإلكتروني (اختياري)"}
-                subtitle={googleTicket ? "البريد ده جاي من جوجل ومتأكد، ومش محتاج تغيّره" : "لاستعادة حسابك واستلام التنبيهات — يمكنك الإكمال بدونه"}
+                title={appleTicket ? "بريد حساب أبل" : googleTicket ? "بريد حساب جوجل" : "البريد الإلكتروني (اختياري)"}
+                subtitle={socialTicket ? "البريد ده جاي من الحساب ومتأكد، ومش محتاج تغيّره" : "لاستعادة حسابك واستلام التنبيهات — يمكنك الإكمال بدونه"}
               />
               <TextInput
                 ref={(ref) => { registrationFieldRefs.current.email = ref; }}
                 value={email}
-                editable={!googleTicket}
+                editable={!socialTicket}
                 onChangeText={(value) => {
                   setEmail(value);
                   clearErrorWhenStepIsValid("email", { email: value });
@@ -793,11 +815,9 @@ const styles = StyleSheet.create({
   stepSubtitle: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 12, lineHeight: 21, textAlign: "right", marginTop: 5 },
   input: { minHeight: 52, paddingVertical: 8, flexShrink: 0, borderRadius: 16, borderWidth: 1, paddingHorizontal: 15, fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 14, marginBottom: 10 },
   choiceButton: { minHeight: 50, borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", marginTop: 8 },
+  googleAfterApple: { marginTop: 10 },
   choiceSecondary: { marginTop: 0 },
   choiceButtonText: { fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 13, textAlign: "center" },
-  dateRow: { flexDirection: "row-reverse", gap: 8 },
-  // Narrow fields: keep side padding small so a four-digit year fits at large font sizes.
-  dateInput: { flex: 1, paddingHorizontal: 4 },
   ageHint: { fontFamily: "IBMPlexSansArabic_600SemiBold", textAlign: "center", fontSize: 12, marginBottom: 5 },
   countryButton: { minHeight: 52, borderRadius: 16, borderWidth: 1, paddingHorizontal: 14, flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
   countryButtonText: { fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 13 },

@@ -14,6 +14,9 @@ type ToggleKey =
   | "achievements"
   | "announcements"
   | "ayahOfDay"
+  | "adhkarReminders"
+  | "hadithOfDay"
+  | "occasions"
   | "payments"
   | "dndDuringPrayer"
   | "dndDuringSession"
@@ -30,6 +33,9 @@ const TYPE_SETTINGS: SettingRow[] = [
   { key: "achievements", label: "الإنجازات", hint: "الشهادات وإتمام المستويات", icon: "certificate" },
   { key: "announcements", label: "إعلانات الإدارة", hint: "التعميمات والأخبار", icon: "bell" },
   { key: "ayahOfDay", label: "آية اليوم", hint: "آية يومية للتدبر", icon: "quran" },
+  { key: "adhkarReminders", label: "أذكار الصباح والمساء", hint: "تذكير بعد الفجر والعصر حسب مواقيت مدينتك", icon: "sun" },
+  { key: "hadithOfDay", label: "حديث وفائدة اليوم", hint: "حديث نبوي أو فائدة قصيرة", icon: "books" },
+  { key: "occasions", label: "المناسبات الإسلامية", hint: "رمضان والأعياد وعرفة وعاشوراء والجمعة", icon: "moon" },
 ];
 
 const DND_SETTINGS: SettingRow[] = [

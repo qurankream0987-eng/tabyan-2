@@ -2,6 +2,7 @@ import { eq, inArray, isNull } from "drizzle-orm";
 import { schedule } from "node-cron";
 import { db, notifications, notificationSettings, pushDevices } from "@workspace/db";
 import { dispatchDueBroadcasts } from "@workspace/tabyan-trpc/admin-broadcast";
+import { dispatchDueContent } from "@workspace/tabyan-trpc/content-notifications";
 import { logger } from "../lib/logger";
 import { pushConfigured, sendPush } from "../push/fcm";
 
@@ -16,7 +17,9 @@ export function allowedBySettings(type: string, settings: Settings | undefined):
     case "session": case "session_change": return settings.sessionChanges;
     case "result": case "evaluation": case "placement": case "promotion": return settings.evaluations;
     case "activity": case "achievement": return settings.achievements;
-    case "ayah_day": case "ayah": case "hadith_day": case "ibn_qayyim": return settings.ayahOfDay;
+    case "ayah_day": case "ayah": return settings.ayahOfDay;
+    case "hadith_day": case "ibn_qayyim": case "benefit": return settings.hadithOfDay;
+    case "occasion": return settings.occasions;
     case "payment": return settings.payments;
     case "general": case "announcement": return settings.announcements;
     default: return true; // personal replies (fatwa, recording…) follow the master switch only
@@ -92,5 +95,9 @@ export function startPushDispatchScheduler(): void {
     void dispatchDueBroadcasts()
       .then((sent) => { if (sent) logger.info({ sent }, "scheduled admin notifications dispatched"); })
       .catch((error) => logger.error({ err: error }, "scheduled admin notifications failed"));
+    // «حديث اليوم» series and the Islamic occasions.
+    void dispatchDueContent()
+      .then((sent) => { if (sent) logger.info({ sent }, "scheduled content notifications dispatched"); })
+      .catch((error) => logger.error({ err: error }, "scheduled content notifications failed"));
   });
 }

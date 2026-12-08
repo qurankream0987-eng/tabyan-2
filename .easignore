@@ -1,0 +1,100 @@
+# EAS uploads this file instead of .gitignore, so the gitignore rules are copied here.
+# .git and the web mushaf fonts are not needed to build the iOS app.
+
+.git
+
+apps/web/public/mushaf/fonts-ttf/
+apps/web/public/mushaf/fonts/
+apps/web/public/mushaf/v1/
+
+# downloaded model weights (tools/scripts/fetch-asr-model.mjs)
+apps/api/models/
+
+# compiled output
+dist
+tmp
+out-tsc
+*.tsbuildinfo
+.expo
+.expo-shared
+.metro
+build
+coverage
+logs
+*.log
+
+# local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.mobileprovision
+*.cer
+
+# generated native directories
+apps/mobile/ios/
+apps/mobile/android/
+
+# recovery and transport artifacts
+attached_assets/
+recovery/
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+
+# dependencies
+node_modules
+
+# IDEs and editors
+/.idea
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+
+# IDE - VSCode
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# misc
+/.sass-cache
+/connect.lock
+/libpeerconnection.log
+npm-debug.log
+yarn-error.log
+testem.log
+/typings
+
+# System Files
+.DS_Store
+Thumbs.db
+
+.cursor/rules/nx-rules.mdc
+.github/instructions/nx.instructions.md
+
+# Replit
+.cache/
+.local/
+/generated-artifacts/
+
+# local dev (off Replit)
+.env
+.env.replit
+.local-pg/
+.local-s3/
+
+# generated Expo static build
+apps/mobile/static-build/
+
+# Generated from fonts-ttf by tools/scripts/build-android-mushaf-fonts.mjs; served from the bucket.
+apps/web/public/mushaf/fonts-android/
+# QCF v1 (1405 print): the TTF download only feeds v1/fonts-android, which comes from the bucket.
+apps/web/public/mushaf/v1/fonts-ttf/
+apps/web/public/mushaf/v1/fonts-android/

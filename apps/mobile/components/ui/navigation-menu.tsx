@@ -66,6 +66,7 @@ export const MENUS: Record<Role, MenuItem[]> = {
     { href: "/admin/assessments", label: "منشئ التقييمات", icon: "clipboard" },
     { href: "/admin/analytics", label: "التحليلات", icon: "chart" },
     { href: "/admin/notifications", label: "مركز الإشعارات", icon: "bell" },
+    { href: "/admin/auto-notifications", label: "الإشعارات التلقائية", icon: "bell" },
     { href: "/admin/audit-log", label: "سجل التدقيق", icon: "clipboard" },
     { href: "/admin/settings", label: "الإعدادات", icon: "settings" },
   ],

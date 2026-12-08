@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
 import { useLocalSearchParams } from "expo-router";
-import { useState } from "react";
-import { Image, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Button, Card, Icon, Screen } from "../../components/ui";
 import { useTheme } from "../../lib/theme";
 import { trpc } from "../../lib/trpc";
@@ -9,7 +9,14 @@ import { useAuth } from "../../lib/auth";
 import { userFacingErrorMessage } from "../../lib/user-facing-error";
 import { normalizeLoginIdentifier, resolveNativeLoginMethod, type NativeLoginRole } from "../../lib/account/native-login-method";
 import { holdGoogleCompletion, openGoogleSignIn } from "../../lib/account/google-sign-in";
+import { openAppleSignIn } from "../../lib/account/apple-sign-in";
 import { GoogleButton, OrDivider } from "../../components/auth/google-button";
+import { AppleAuthButton } from "../../components/auth/apple-button";
+import { useBiometricEnrollment } from "../../components/account/biometric-setting";
+import {
+  biometricSupport, clearBiometricCredential, takeAutoPrompt, withBiometric, confirmBiometric, readBiometricCredential, saveBiometricCredential,
+  type BiometricCredential, type BiometricSupport,
+} from "../../lib/account/biometric";
 
 function errorMessage(error: unknown) {
   return userFacingErrorMessage(error, "تعذر تسجيل الدخول. تحقق من بياناتك.");
@@ -35,8 +42,85 @@ export default function Login() {
   const studentLogin = trpc.auth.studentPasswordLogin.useMutation();
   const accountLogin = trpc.auth.passwordLogin.useMutation();
   const googleClient = trpc.auth.googleClient.useQuery(undefined, { enabled: !staffLogin });
+  const appleContinue = trpc.auth.appleContinue.useMutation();
   const [googleBusy, setGoogleBusy] = useState(false);
-  const loading = studentLogin.isPending || accountLogin.isPending || googleBusy;
+  const [appleBusy, setAppleBusy] = useState(false);
+  const biometricLogin = trpc.auth.biometricLogin.useMutation();
+  const enableBiometric = useBiometricEnrollment();
+  const [bioSupport, setBioSupport] = useState<BiometricSupport | null>(null);
+  const [bioCredential, setBioCredential] = useState<BiometricCredential | null>(null);
+  const [bioBusy, setBioBusy] = useState(false);
+  const autoPrompted = useRef(false);
+  const loading = studentLogin.isPending || accountLogin.isPending || googleBusy || appleBusy || bioBusy;
+  // Fingerprint/face sign-in is offered when this phone holds a credential for the role being signed in.
+  const bioReady = Boolean(bioSupport?.available && bioCredential && loginRole !== "admin" && (loginRole === "any" || loginRole === bioCredential.role));
+
+  const goHome = (role: string) => router.replace(role === "teacher" ? "/teacher" : role === "admin" ? "/admin" : "/student/home");
+
+  const loginWithBiometric = async () => {
+    if (!bioCredential || !bioSupport) return;
+    setError("");
+    const confirmed = await confirmBiometric(`الدخول إلى تبيان ${withBiometric(bioSupport.label)}`);
+    if (confirmed !== "ok") {
+      if (confirmed === "failed") setError(`تعذر التحقق ${withBiometric(bioSupport.label)}. سجّل الدخول بكلمة السر.`);
+      return;
+    }
+    setBioBusy(true);
+    try {
+      const result = await biometricLogin.mutateAsync({ deviceId: bioCredential.deviceId, secret: bioCredential.secret });
+      await saveBiometricCredential({ ...bioCredential, secret: result.secret, name: result.name });
+      const role = result.role === "teacher" ? "teacher" : "student";
+      await signIn(result.token, role, result.name);
+      goHome(role);
+    } catch (caught) {
+      // A revoked or replaced device: forget it here so the password form is the way in.
+      const code = (caught as { data?: { code?: string } })?.data?.code;
+      if (code === "UNAUTHORIZED" || code === "FORBIDDEN") {
+        await clearBiometricCredential();
+        setBioCredential(null);
+      }
+      setError(errorMessage(caught));
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([biometricSupport(), readBiometricCredential()]).then(([support, credential]) => {
+      if (cancelled) return;
+      setBioSupport(support);
+      setBioCredential(credential);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  // The first login screen after the app opens asks for the fingerprint/face by itself (not after a sign-out).
+  useEffect(() => {
+    if (!bioReady || autoPrompted.current || params.identifier || params.reason) return;
+    autoPrompted.current = true;
+    if (!takeAutoPrompt()) return;
+    void loginWithBiometric();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bioReady]);
+
+  /** After a password sign-in on a phone with a fingerprint/face set up and nothing enrolled yet, offer it once. */
+  const offerBiometric = async (role: string) => {
+    if (role === "admin" || !bioSupport?.available || bioCredential) return;
+    const label = bioSupport.label;
+    const wants = await new Promise<boolean>((resolve) => {
+      Alert.alert(`الدخول ${withBiometric(label)}`, `هل تريد الدخول في المرات القادمة ${withBiometric(label)} بدل كتابة كلمة السر؟`, [
+        { text: "ليس الآن", style: "cancel", onPress: () => resolve(false) },
+        { text: "تفعيل", onPress: () => resolve(true) },
+      ], { cancelable: true, onDismiss: () => resolve(false) });
+    });
+    if (!wants) return;
+    try {
+      await enableBiometric(bioSupport, null);
+    } catch {
+      // Sign-in already succeeded; it can be turned on later from the settings.
+    }
+  };
 
   const submitLogin = async () => {
     setError("");
@@ -61,9 +145,44 @@ export default function Login() {
       }
 
       await signIn(result.token, result.role, result.name);
-      router.replace(result.role === "teacher" ? "/teacher" : result.role === "admin" ? "/admin" : "/student/home");
+      await offerBiometric(result.role);
+      goHome(result.role);
     } catch (caught) {
       setError(errorMessage(caught));
+    }
+  };
+
+  const continueWithApple = async () => {
+    setAppleBusy(true);
+    setError("");
+    try {
+      const credential = await openAppleSignIn();
+      if (credential.status === "cancelled") return;
+      if (credential.status === "error") {
+        setError(credential.message);
+        return;
+      }
+      const result = await appleContinue.mutateAsync({
+        identityToken: credential.identityToken,
+        rawNonce: credential.rawNonce,
+        fullName: credential.fullName || undefined,
+      });
+      if (result.status === "login") {
+        const role = result.role === "teacher" ? "teacher" : "student";
+        await signIn(result.token, role, result.name);
+        router.replace(role === "teacher" ? "/teacher" : "/student/home");
+        return;
+      }
+      if (result.status === "complete") {
+        holdGoogleCompletion({ ticket: result.ticket, fullName: result.fullName, email: result.email, provider: "apple" });
+        router.push({ pathname: "/register", params: { mode: "choice" } });
+        return;
+      }
+      setError(result.message);
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setAppleBusy(false);
     }
   };
 
@@ -171,10 +290,30 @@ export default function Login() {
             disabled={!identifier.trim() || !password}
             style={styles.submit}
           />
-          {!staffLogin && googleClient.data?.clientId ? (
+          {bioReady && bioSupport ? (
+            <Pressable
+              testID="login-biometric"
+              accessibilityRole="button"
+              accessibilityLabel={`الدخول ${withBiometric(bioSupport.label)}`}
+              disabled={loading}
+              onPress={() => void loginWithBiometric()}
+              style={[styles.biometric, { borderColor: colors.border, opacity: loading ? 0.6 : 1 }]}
+            >
+              <Icon name={bioSupport.icon} size={20} color={colors.primary} />
+              <Text style={[styles.biometricText, { color: colors.text }]} numberOfLines={1}>
+                الدخول {withBiometric(bioSupport.label)}{bioCredential?.name ? ` — ${bioCredential.name.split(" ")[0]}` : ""}
+              </Text>
+            </Pressable>
+          ) : null}
+          {!staffLogin && (Platform.OS === "ios" || googleClient.data?.clientId) ? (
             <>
               <OrDivider color={colors.muted} lineColor={colors.border} />
-              <GoogleButton testID="login-google" busy={googleBusy} disabled={loading} onPress={() => void continueWithGoogle()} />
+              {Platform.OS === "ios" ? (
+                <AppleAuthButton testID="login-apple" disabled={loading || appleBusy} onPress={() => void continueWithApple()} />
+              ) : null}
+              {googleClient.data?.clientId ? (
+                <GoogleButton testID="login-google" busy={googleBusy} disabled={loading} onPress={() => void continueWithGoogle()} style={Platform.OS === "ios" ? styles.googleAfterApple : undefined} />
+              ) : null}
             </>
           ) : null}
           {!staffLogin ? (
@@ -208,6 +347,9 @@ const styles = StyleSheet.create({
   rememberText: { flexShrink: 1, fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 13, lineHeight: 20, textAlign: "right" },
   error: { fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 12, textAlign: "center", lineHeight: 20, marginVertical: 8 },
   submit: { minHeight: 50, borderRadius: 999, marginTop: 10 },
+  googleAfterApple: { marginTop: 10 },
+  biometric: { minHeight: 48, borderRadius: 999, borderWidth: 1, flexDirection: "row-reverse", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 10, paddingHorizontal: 16 },
+  biometricText: { flexShrink: 1, fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 14 },
   register: { minHeight: 48, borderRadius: 999, borderWidth: 1, justifyContent: "center", alignItems: "center" },
   registerText: { fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 14 },
 });

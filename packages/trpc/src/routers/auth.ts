@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { and, desc, eq, gt, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -16,13 +16,14 @@ import {
   recordings, securityEvents, sessionParticipants, students, studentPasswordLoginAttempts, studentSettings,
   shariaContent, systemSettings, teacherCertificates, teachers, teacherSettings, teacherMessages,
   userStorageObjects, users,
-  webauthnChallenges, webauthnCredentials,
+  webauthnChallenges, webauthnCredentials, biometricDevices,
 } from "@workspace/db";
 import { hasMinimumNameParts, isValidPersonName, normalizePersonName, normalizePhoneInput, normalizeUsername, isValidUsername } from "@workspace/tabyan-domain/input-normalization";
 import { isNonWhitespacePassword } from "@workspace/tabyan-domain/password-validation";
 import { registrationEmailSchema, validateStudentBirthDate } from "../lib/registration-validation";
 import { canDeletePrivateMedia, isProtectedVideoMediaType } from "../lib/mediaDeletionPolicy";
 import { continueGoogleAccount, exchangeGoogleCode, GOOGLE_REDIRECT_URI, readGoogleTicket } from "../lib/google-identity";
+import { continueAppleAccount, readAppleTicket, verifyAppleIdToken } from "../lib/apple-identity";
 
 const COUNTRY_PHONE_RULES: Record<string, { minLength: number; maxLength: number }> = {
   "965": { minLength: 8, maxLength: 8 },
@@ -581,6 +582,11 @@ async function notifyAdmins(title: string, body: string, type: "general" | "resu
   );
 }
 
+/** Stored form of a biometric device secret (the secret itself never reaches the database). */
+function biometricSecretHash(secret: string): string {
+  return createHash("sha256").update(`tabyan-biometric:${secret}`).digest("hex");
+}
+
 async function issueToken(userId: string, role: "student" | "teacher" | "admin", rememberMe = false, tx?: Tx) {
   const token = makeToken();
   const ttlDays = rememberMe ? REMEMBER_ME_TTL_DAYS : 7;
@@ -604,6 +610,22 @@ export const authRouter = createRouter({
   googleContinue: publicQuery
     .input(z.object({ code: z.string().min(8).max(2048) }))
     .mutation(async ({ input }) => continueGoogleAccount(await exchangeGoogleCode(input.code))),
+
+  /** يتحقق من identity token بتاع أبل. حساب مكتمل يدخل، وحساب جديد يرجع تذكرة إكمال بلا جلسة. */
+  appleContinue: publicQuery
+    .input(z.object({
+      identityToken: z.string().min(20).max(8000),
+      rawNonce: z.string().min(8).max(200),
+      fullName: z.string().max(100).optional(),
+    }))
+    .mutation(async ({ input }) => {
+      const verified = await verifyAppleIdToken(input.identityToken, input.rawNonce);
+      return continueAppleAccount({
+        sub: verified.sub,
+        email: verified.email,
+        name: (input.fullName ?? "").trim().slice(0, 100),
+      });
+    }),
 
   /** فحص هل الرقم مسجّل — يوجّه المسار: موجود → دخول بكلمة المرور، جديد → تسجيل بلا تحقق هاتف */
   checkPhone: publicQuery
@@ -642,12 +664,13 @@ export const authRouter = createRouter({
       parentPhone: z.string().max(20).optional(),
       gpsLat: z.string().max(30).optional(), gpsLng: z.string().max(30).optional(),
       role: z.enum(["student", "teacher"]).default("student"),
-      // كلمة السر إلزامية للطالب والمعلم، إلا من يسجّل بحساب جوجل: يدخل به، فلا تُطلب منه.
+      // كلمة السر إلزامية للطالب والمعلم، إلا من يسجّل بحساب جوجل أو أبل: يدخل به، فلا تُطلب منه.
       password: passwordSchema.optional(),
       confirmPassword: z.string().optional(),
       rememberMe: z.boolean().optional(),
-      // تذكرة جوجل الموقّعة. وجودها لا يفتح الجلسة وحدها؛ الحفظ هنا هو الذي ينشئ الحساب.
+      // تذكرة جوجل أو أبل الموقّعة. وجودها لا يفتح الجلسة وحدها؛ الحفظ هنا هو الذي ينشئ الحساب.
       googleTicket: z.string().min(20).max(4000).optional(),
+      appleTicket: z.string().min(20).max(4000).optional(),
     }).superRefine((data, ctx) => {
       if (data.role === "student") {
         const birthDateError = validateStudentBirthDate(data.birthDate);
@@ -694,7 +717,10 @@ export const authRouter = createRouter({
             : "أدخل الاسم الثلاثي، على أن يتكوّن كل جزء من حرفين على الأقل",
         });
       }
-      if (!data.password && !data.googleTicket) {
+      if (data.googleTicket && data.appleTicket) {
+        ctx.addIssue({ code: "custom", path: ["appleTicket"], message: "اختَر حساب جوجل أو حساب أبل" });
+      }
+      if (!data.password && !data.googleTicket && !data.appleTicket) {
         ctx.addIssue({ code: "custom", path: ["password"], message: "أدخل كلمة المرور" });
       }
       if (data.password && data.password !== data.confirmPassword) {
@@ -710,9 +736,10 @@ export const authRouter = createRouter({
         });
         throw new TRPCError({ code: "CONFLICT", message: "الرقم مسجل مسبقاً — سجّل دخولك" });
       }
-      // بلا جوجل البريد اختياري وغير موثّق. مع تذكرة جوجل البريد هو بريد جوجل المؤكد فقط.
+      // بلا جوجل أو أبل البريد اختياري وغير موثّق. مع التذكرة البريد هو بريد الحساب المؤكد فقط.
       const googleAccount = input.googleTicket ? readGoogleTicket(input.googleTicket) : null;
-      const accountEmail = googleAccount?.email ?? input.email ?? null;
+      const appleAccount = input.appleTicket ? readAppleTicket(input.appleTicket) : null;
+      const accountEmail = googleAccount?.email ?? appleAccount?.email ?? input.email ?? null;
       const id = crypto.randomUUID();
       // تجزئة bcrypt آمنة — لا تُخزَّن كلمة السر نصاً صريحاً أبداً
       const passwordHash = input.password ? await bcrypt.hash(input.password, 10) : null;
@@ -724,6 +751,14 @@ export const authRouter = createRouter({
             .where(eq(users.googleId, googleAccount.sub)).limit(1);
           if (googleDup.length) {
             throw new TRPCError({ code: "CONFLICT", message: "حساب جوجل مرتبط بحساب موجود — سجّل الدخول به" });
+          }
+        }
+        if (appleAccount) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${"student-registration-apple:" + appleAccount.sub}, 0))`);
+          const appleDup = await tx.select({ id: users.id }).from(users)
+            .where(eq(users.appleId, appleAccount.sub)).limit(1);
+          if (appleDup.length) {
+            throw new TRPCError({ code: "CONFLICT", message: "حساب أبل مرتبط بحساب موجود — سجّل الدخول به" });
           }
         }
         if (accountEmail) {
@@ -741,8 +776,9 @@ export const authRouter = createRouter({
           role: input.role,
           passwordHash,
           email: accountEmail,
-          emailVerified: Boolean(googleAccount),
+          emailVerified: Boolean(googleAccount || appleAccount),
           googleId: googleAccount?.sub,
+          appleId: appleAccount?.sub,
         });
         if (input.role === "student") {
           await tx.insert(students).values({
@@ -1172,6 +1208,73 @@ export const authRouter = createRouter({
       // الدخول بالبصمة يعني جهازاً موثوقاً — جلسة طويلة (30 يوماً) كـ«تذكرني»
       const token = await issueToken(u.id, u.role, true);
       return { ok: true, token, role: u.role, fullName: u.fullName };
+    }),
+
+  // ── Native app: sign-in with fingerprint / face (Android) or Face ID / Touch ID (iOS) ──
+  // The OS prompt guards a random device secret kept in the phone's secure storage; the server
+  // holds only its hash. Every sign-in swaps the secret, and the account can revoke the device.
+  biometricEnroll: protectedProcedure
+    .input(z.object({
+      platform: z.enum(["android", "ios"]),
+      deviceName: z.string().trim().max(120).optional(),
+      replaceDeviceId: z.string().uuid().optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      // Supervisor accounts keep signing in with their password (their sessions are tracked separately).
+      if (ctx.user.role === "admin") throw new TRPCError({ code: "FORBIDDEN", message: "الدخول بالبصمة متاح للطلاب والمعلمين فقط" });
+      const secret = randomBytes(32).toString("hex");
+      const deviceId = randomUUID();
+      if (input.replaceDeviceId) {
+        await db.update(biometricDevices).set({ revokedAt: new Date() })
+          .where(and(eq(biometricDevices.id, input.replaceDeviceId), eq(biometricDevices.userId, ctx.user.id)));
+      }
+      await db.insert(biometricDevices).values({
+        id: deviceId, userId: ctx.user.id, secretHash: biometricSecretHash(secret),
+        platform: input.platform, deviceName: input.deviceName || null,
+      });
+      // At most 5 phones per account: the oldest beyond that stop working.
+      const active = await db.select({ id: biometricDevices.id }).from(biometricDevices)
+        .where(and(eq(biometricDevices.userId, ctx.user.id), sql`${biometricDevices.revokedAt} is null`))
+        .orderBy(desc(biometricDevices.createdAt));
+      const stale = active.slice(5).map((row) => row.id);
+      if (stale.length) await db.update(biometricDevices).set({ revokedAt: new Date() }).where(inArray(biometricDevices.id, stale));
+      await logSecurityEvent("biometric_enrolled", { ip: clientIp(ctx), userAgent: ctx.req.headers["user-agent"] as string, details: { userId: ctx.user.id, deviceId, platform: input.platform } });
+      return { deviceId, secret, userId: ctx.user.id, role: ctx.user.role as "student" | "teacher", name: ctx.user.fullName };
+    }),
+
+  biometricLogin: publicQuery
+    .input(z.object({ deviceId: z.string().uuid(), secret: z.string().regex(/^[0-9a-f]{64}$/) }))
+    .mutation(async ({ ctx, input }) => {
+      const ip = clientIp(ctx);
+      const ua = ctx.req.headers["user-agent"] as string;
+      const [device] = await db.select().from(biometricDevices).where(eq(biometricDevices.id, input.deviceId)).limit(1);
+      const given = Buffer.from(biometricSecretHash(input.secret), "hex");
+      const matches = Boolean(device && !device.revokedAt && timingSafeEqual(given, Buffer.from(device.secretHash, "hex")));
+      if (!device || !matches) {
+        await logSecurityEvent("biometric_login_failed", { ip, userAgent: ua, details: { deviceId: input.deviceId, revoked: Boolean(device?.revokedAt) } });
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "الدخول بالبصمة لم يعد مفعّلاً على هذا الجهاز — سجّل الدخول بكلمة السر ثم فعّله من جديد" });
+      }
+      const [u] = await db.select().from(users).where(eq(users.id, device.userId)).limit(1);
+      if (!u || !u.isActive) throw new TRPCError({ code: "FORBIDDEN", message: "حسابك موقوف — تواصل مع الإدارة" });
+      if (u.role === "admin") throw new TRPCError({ code: "FORBIDDEN", message: "الدخول بالبصمة متاح للطلاب والمعلمين فقط" });
+      const secret = randomBytes(32).toString("hex");
+      // Swap only if nobody used this secret meanwhile (a copied secret loses the race).
+      const swapped = await db.update(biometricDevices)
+        .set({ secretHash: biometricSecretHash(secret), lastUsedAt: new Date() })
+        .where(and(eq(biometricDevices.id, device.id), eq(biometricDevices.secretHash, device.secretHash)))
+        .returning({ id: biometricDevices.id });
+      if (!swapped.length) throw new TRPCError({ code: "UNAUTHORIZED", message: "حاول الدخول بالبصمة مرة أخرى" });
+      const token = await issueToken(u.id, u.role, true);
+      await logSecurityEvent("biometric_login_success", { ip, userAgent: ua, details: { userId: u.id, deviceId: device.id } });
+      return { token, role: u.role, name: u.fullName, secret, userId: u.id };
+    }),
+
+  biometricDisable: protectedProcedure
+    .input(z.object({ deviceId: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      await db.update(biometricDevices).set({ revokedAt: new Date() })
+        .where(and(eq(biometricDevices.id, input.deviceId), eq(biometricDevices.userId, ctx.user.id)));
+      return { ok: true };
     }),
 
   me: protectedProcedure.query(async ({ ctx }) => {

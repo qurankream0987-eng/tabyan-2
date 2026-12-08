@@ -364,7 +364,8 @@ function ChipRow({ options, isSelected, onToggle, multi = false }: { options: Ch
         return (
           <Pressable key={option.value} accessibilityRole={multi ? "checkbox" : "radio"} accessibilityState={multi ? { checked: selected } : { selected }} onPress={() => onToggle(option)}
             style={[styles.chip, { borderColor: selected ? colors.primary : colors.border, backgroundColor: selected ? colors.primary : colors.input }]}>
-            <Text style={[styles.chipText, { color: selected ? colors.primaryText : colors.text }]}>{option.label}</Text>
+            {/* Non-breaking spaces: Android otherwise wraps a two-word Arabic chip at draw time and hides the second word. */}
+            <Text style={[styles.chipText, { color: selected ? colors.primaryText : colors.text }]}>{option.label.replace(/ /g, " ")}</Text>
           </Pressable>
         );
       })}
@@ -541,8 +542,8 @@ const styles = StyleSheet.create({
   input: { minHeight: 50, borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11, fontFamily: FONT.regular, fontSize: 14, lineHeight: 22 },
   inputMultiline: { minHeight: 104 },
   chips: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 8 },
-  chip: { minHeight: 40, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, justifyContent: "center" },
-  chipText: { fontFamily: FONT.semibold, fontSize: 13, lineHeight: 21 },
+  chip: { minHeight: 40, borderWidth: 1, borderRadius: 999, paddingHorizontal: 14, justifyContent: "center", flexShrink: 0 },
+  chipText: { fontFamily: FONT.semibold, fontSize: 13, lineHeight: 21, paddingHorizontal: 3 },
   switchRow: { minHeight: 56, flexDirection: "row-reverse", alignItems: "center", gap: 12, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 8, marginBottom: 12 },
   formError: { flexDirection: "row-reverse", alignItems: "center", gap: 8, borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 12 },
   formErrorText: { flex: 1, fontFamily: FONT.semibold, fontSize: 13, lineHeight: 21, textAlign: "right" },

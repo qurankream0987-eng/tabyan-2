@@ -24,6 +24,7 @@ const REMINDER_OPTIONS = [
 type ToggleKey =
   | "sessionReminders" | "sessionChanges" | "evaluations" | "achievements"
   | "announcements" | "ayahOfDay" | "payments"
+  | "adhkarReminders" | "hadithOfDay" | "occasions"
   | "dndDuringPrayer" | "dndDuringSession"
   | "pushEnabled" | "soundEnabled" | "vibrationEnabled";
 
@@ -34,6 +35,9 @@ const TYPE_TOGGLES: Array<{ key: ToggleKey; label: string; hint: string; icon: I
   { key: "achievements", label: "الإنجازات", hint: "الشهادات وإتمام المستويات", icon: "certificate" },
   { key: "announcements", label: "إعلانات الإدارة", hint: "التعميمات والأخبار", icon: "bell" },
   { key: "ayahOfDay", label: "آية اليوم", hint: "آية يومية للتدبر", icon: "quran" },
+  { key: "adhkarReminders", label: "أذكار الصباح والمساء", hint: "تذكير بعد الفجر والعصر حسب مواقيت مدينتك", icon: "sun" },
+  { key: "hadithOfDay", label: "حديث وفائدة اليوم", hint: "حديث نبوي أو فائدة قصيرة", icon: "books" },
+  { key: "occasions", label: "المناسبات الإسلامية", hint: "رمضان والأعياد وعرفة وعاشوراء والجمعة", icon: "moon" },
 ];
 
 const DND_TOGGLES: Array<{ key: ToggleKey; label: string; hint: string; icon: IconName }> = [

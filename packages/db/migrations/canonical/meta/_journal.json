@@ -36,6 +36,20 @@
       "when": 1795713473661,
       "tag": "0004_push_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796587925353,
+      "tag": "0005_content_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796654934783,
+      "tag": "0006_biometric_devices",
+      "breakpoints": true
     }
   ]
 }

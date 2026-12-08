@@ -9,11 +9,15 @@ const mobilePackage = JSON.parse(readFileSync(new URL("../package.json", import.
 };
 
 describe("Native authentication providers", () => {
-  it("uses only the server-verified Google flow: no AuthSession, Clerk, or client-side token handling", () => {
+  it("uses server-verified Google and Apple sign-in: no AuthSession or Clerk", () => {
     expect(authScreens).not.toMatch(/authsession|clerk|promptasync/i);
     // Google opens in the system browser; the server exchanges the code and returns a session or a ticket.
     expect(authScreens).toContain("openGoogleSignIn");
     expect(readFileSync(new URL("../lib/account/google-sign-in.ts", import.meta.url), "utf8")).toContain('response_type: "code"');
+    // Apple's identity token is sent to the server. The session token comes back from appleContinue.
+    expect(authScreens).toContain("appleContinue");
+    expect(authScreens).toContain("openAppleSignIn");
+    expect(readFileSync(new URL("../lib/account/apple-sign-in.ts", import.meta.url), "utf8")).toContain("identityToken");
   });
 
   it("does not include the Native Google auth module or its AuthSession dependency", () => {
