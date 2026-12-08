@@ -375,7 +375,7 @@ const styles = StyleSheet.create({
   headerWebDepth: { borderBottomWidth: StyleSheet.hairlineWidth, shadowColor: "#2B0D12", shadowOpacity: 0.035, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 1 },
   headerSide: { minWidth: 44, flexDirection: "row", alignItems: "center", justifyContent: "flex-end" },
   headerActions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-start", gap: 6 },
-  headerLogo: { width: 48, height: 48 },
+  headerLogo: { width: 52, height: 52 },
   headerActionBare: { backgroundColor: "transparent", borderColor: "transparent", borderWidth: 0 },
   headerTitle: { flex: 1, minWidth: 0, paddingHorizontal: 8, alignItems: "center", justifyContent: "center" },
   headerText: { alignSelf: "stretch", fontFamily: "Amiri_700Bold", fontSize: 22, lineHeight: 32, textAlign: "center" },

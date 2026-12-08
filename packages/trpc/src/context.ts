@@ -46,7 +46,8 @@ export async function createContext(
       .select({ tokenRole: authTokens.role, userId: users.id, fullName: users.fullName, phone: users.phone, userRole: users.role })
       .from(authTokens)
       .innerJoin(users, eq(authTokens.userId, users.id))
-      .where(and(eq(authTokens.token, token), gt(authTokens.expiresAt, new Date())))
+      // الحساب المعطَّل يفقد جلساته فوراً، لا عند انتهاء صلاحية الرمز
+      .where(and(eq(authTokens.token, token), gt(authTokens.expiresAt, new Date()), eq(users.isActive, true)))
       .limit(1);
     if (rows.length === 0) return base;
     const r = rows[0];
