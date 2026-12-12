@@ -482,8 +482,8 @@ export default function StudentRegisterFlow({
     // في خطوة البصمة الحساب أُنشئ والجلسة مفعّلة — إغلاق النافذة يعني «لاحقاً» ثم الانتقال للوحة، لا ترك المستخدم عالقاً في صفحة الضيوف
     <Modal open={open} onClose={step === "biometric" ? () => finishAfterBiometric(false) : onClose} className="text-right">
       <div className="mb-2">
-        <img src="/logo-light.png" alt="تبيان" className="h-12 mx-auto mb-3 logo-light dark:hidden" />
-        <img src="/logo-dark.png" alt="تبيان" className="h-12 mx-auto mb-3 hidden dark:block logo-dark" />
+        <img src="/logo-light.png" alt="تبيان" className="h-20 w-20 mx-auto mb-3 logo-light dark:hidden" />
+        <img src="/logo-dark.png" alt="تبيان" className="h-20 w-20 mx-auto mb-3 hidden dark:block logo-dark" />
       </div>
 
       {/* خطوة البصمة خارج مسار التسجيل (حساب منشأ أصلاً) — لا يظهر لها شريط تقدم بقيمة صفرية */}

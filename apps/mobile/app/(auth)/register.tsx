@@ -802,8 +802,8 @@ export default function Register() {
 
 const styles = StyleSheet.create({
   screen: { paddingTop: 0 },
-  brand: { alignItems: "center", marginTop: 4, marginBottom: 3 },
-  logo: { width: 90, height: 48 },
+  brand: { alignItems: "center", marginTop: 8, marginBottom: 4 },
+  logo: { width: 92, height: 92 },
   card: { marginTop: 16, padding: 20 },
   progressHeader: { flexDirection: "row-reverse", justifyContent: "space-between", marginBottom: 7 },
   progressText: { fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 11 },

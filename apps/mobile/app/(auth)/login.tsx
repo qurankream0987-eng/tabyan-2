@@ -344,7 +344,7 @@ const styles = StyleSheet.create({
   remember: { flexDirection: "row-reverse", justifyContent: "center", alignItems: "center", gap: 8, marginTop: 1, marginBottom: 5, paddingHorizontal: 4 },
   check: { width: 22, height: 22, borderRadius: 7, borderWidth: 1, alignItems: "center", justifyContent: "center", flexShrink: 0 },
   // Wraps on narrow phones instead of truncating.
-  rememberText: { flexShrink: 1, fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 13, lineHeight: 20, textAlign: "right" },
+  rememberText: { flexShrink: 1, minWidth: 150, fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 13, lineHeight: 20, textAlign: "right" },
   error: { fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 12, textAlign: "center", lineHeight: 20, marginVertical: 8 },
   submit: { minHeight: 50, borderRadius: 999, marginTop: 10 },
   googleAfterApple: { marginTop: 10 },
