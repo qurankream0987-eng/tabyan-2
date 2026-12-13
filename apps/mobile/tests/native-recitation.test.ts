@@ -339,6 +339,53 @@ test("Hinting a whole ayah does not freeze recitation when the reader continues"
   assert.equal(matcher.finish().confirmedMistakes, 0);
 });
 
+test("A hint on the word a reader is stopped on lets him go straight on without saying it", () => {
+  const matcher = new NativeQuranLiveMatcher(fatihaWords);
+  assert.equal(matcher.feed("الحمد لله الدين", "item-1", true).wordFeedback.get("1:2:3"), "mistake");
+  matcher.peek(1);
+  const result = matcher.feed("العالمين الرحمن الرحيم", "item-2", true);
+  assert.equal(result.wordFeedback.get("1:2:3"), "peeked");
+  assert.equal(result.wordFeedback.get("1:2:4"), "correct");
+  assert.equal(result.wordFeedback.get("1:3:2"), "correct");
+  assert.equal(result.reading?.verseKey, "1:3");
+  assert.equal(matcher.finish().confirmedMistakes, 1);
+});
+
+test("Hinting the rest of the ayah a reader is stopped in moves him on to the next ayah", () => {
+  const matcher = new NativeQuranLiveMatcher(fatihaWords);
+  matcher.feed("الحمد لله الدين", "item-1", true);
+  const hinted = matcher.peek(3);
+  assert.equal(hinted?.wordFeedback.get("1:2:4"), "peeked");
+  // The recognizer is told the next ayah at once, not the words just shown.
+  assert.deepEqual(matcher.expectedWords(2), ["الرحمن", "الرحيم"]);
+  const result = matcher.feed("الرحمن الرحيم مالك", "item-2", true);
+  assert.equal(result.wordFeedback.get("1:3:1"), "correct");
+  assert.equal(result.wordFeedback.get("1:3:2"), "correct");
+  assert.equal(result.wordFeedback.get("1:4:1"), "correct");
+  assert.equal(result.reading?.verseKey, "1:4");
+  const summary = matcher.finish();
+  assert.equal(summary.confirmedMistakes, 1);
+  assert.equal(summary.peekedWords, 2);
+});
+
+test("Words cut short by the recognizer do not stop a correct reading on the next word heard whole", () => {
+  // Al-Mujadila 22 read by Al-Husary, as the live recognizer sent it: one item a word, long
+  // vowels cut short («ال» for «الآخر», «يوا» for «يوادون», «حا» for «حاد»).
+  const text = "لَّا تَجِدُ قَوْمًا يُؤْمِنُونَ بِٱللَّهِ وَٱلْيَوْمِ ٱلْـَٔاخِرِ يُوَآدُّونَ مَنْ حَآدَّ ٱللَّهَ وَرَسُولَهُۥ وَلَوْ كَانُوٓا۟ ءَابَآءَهُمْ";
+  const words = text.split(" ").map((displayText, index) => ({
+    surah: 58, ayah: 22, verseKey: "58:22", position: index + 1, displayText, normalizedText: normalizeQuranText(displayText),
+  })) satisfies CanonicalQuranWord[];
+  const matcher = new NativeQuranLiveMatcher(words);
+  const heard: [string, number][] = [
+    ["لا", 1], ["تجد", 0.89], ["قوما", 0.864], ["يؤمن", 0.998], ["بالله", 0.904], ["واليوم", 0.95],
+    ["ال", 0.319], ["يوا", 0.453], ["من", 0.58], ["حا", 0.534], ["الله", 0.991], ["ورسوله", 0.993],
+    ["ول", 0.682], ["كان", 0.982], ["آباءهم", 0.977],
+  ];
+  heard.forEach(([word, confidence], item) => matcher.feed(word, `item-${item}`, true, [confidence]));
+  assert.deepEqual(matcher.mistakes().map((mistake) => mistake.text), []);
+  assert.equal(matcher.finish().confirmedMistakes, 0);
+});
+
 test("Native hint reveals the words after the reading pointer as peeked, not correct", () => {
   const matcher = new NativeQuranLiveMatcher(fatihaWords);
   matcher.feed("الحمد لله", "item-1", true);
@@ -573,6 +620,32 @@ test("WebSocket disconnect during recording keeps the microphone and resumes the
   assert.equal(sent.find((item) => item.t === "auth")?.sessionId, "session-1");
   assert.equal(sent.some((item) => item.t === "audio"), true);
   await rig.controller.dispose();
+});
+
+test("speech not yet decoded when the socket drops is sent again first, decoded speech is not", async () => {
+  const reconnectAfter = async (decodedBeforeDrop: boolean) => {
+    const rig = makeRig(true, undefined, { reconnectDelaysMs: [10], maxReconnects: 2, conditionAudio: false });
+    const socket = await openSession(rig);
+    rig.recorders[0]?.callback?.({ buffer: monoBuffer([0.5]) });
+    if (decodedBeforeDrop) socket.receive({ t: "transcript", text: "بسم الله", itemId: "a", isFinal: true });
+    socket.disconnect();
+    rig.recorders[0]?.callback?.({ buffer: monoBuffer([0.25]) });
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    const next = rig.sockets[1];
+    next.open();
+    next.receive({ t: "authenticated" });
+    next.receive({ t: "ready", audioSampleRateHz: 24_000 });
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    const audio = next.sent.map((item) => JSON.parse(item)).filter((item) => item.t === "audio").map((item) => item.audio as string);
+    await rig.controller.dispose();
+    return audio;
+  };
+  const replayed = await reconnectAfter(false);
+  assert.equal(replayed.length, 2);
+  assert.notEqual(replayed[0], replayed[1]);
+  const decoded = await reconnectAfter(true);
+  assert.equal(decoded.length, 1);
+  assert.equal(decoded[0], replayed[1]);
 });
 
 test("a provider stream error reconnects, and a refusal does not", async () => {

@@ -38,7 +38,9 @@ export const COMPANY_INFO = {
   phoneHref: "tel:+15642123096",
   email: "support@tibyanquran.com",
   emailHref: "mailto:support@tibyanquran.com",
-  copyright: "© 2026 tibyanquran LLC. All Rights Reserved.",
+  copyright: "© 2026 TibyanQuran LLC. All rights reserved.",
+  /** The address as it is written in the site footer. */
+  footerAddress: "1209 Mountain Road Pl NE, Ste N, Albuquerque, NM 87110",
 } as const;
 
 export const SUPPORT_INTRO =

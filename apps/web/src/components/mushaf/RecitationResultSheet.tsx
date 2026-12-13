@@ -7,7 +7,7 @@
  */
 import type { ReactNode } from "react";
 import Icon from "@/components/app/Icon";
-import { formatDuration, toArabicNum, type SessionMode } from "@/lib/recitation-types";
+import { toArabicNum, type SessionMode } from "@/lib/recitation-types";
 import { SURAHS } from "@/lib/quran-data";
 import type { SessionResult } from "@/lib/mushaf/useRecitationSession";
 import type { RecitationSummary } from "@/lib/recitation-ai/recitationStateEngine";
@@ -61,26 +61,15 @@ export function reviewSuggestion(summary: RecitationSummary | null | undefined, 
 export default function RecitationResultSheet({
   result, aiSummary, weakest = [], kindLabel, notice, onOpenHistory, onClose, onRepeat,
 }: Props) {
-  const { surahName, startAyah, endAyah, durationSeconds, mode } = result;
-  const hasAi = !!aiSummary && aiSummary.wordsHeard > 0;
-  const suggestion = reviewSuggestion(aiSummary, weakest);
-
-  const tiles: { label: string; value: string; tone?: "error" | "muted" }[] = [
-    { label: "المدة", value: formatDuration(durationSeconds) },
-    ...(hasAi ? [
-      { label: "الآيات", value: toArabicNum(aiSummary!.ayahsCovered) },
-      { label: "كلمات قرأتها", value: toArabicNum(aiSummary!.wordsHeard) },
-      { label: "الأخطاء", value: toArabicNum(aiSummary!.confirmedMistakes), tone: aiSummary!.confirmedMistakes ? "error" as const : undefined },
-      { label: "صُحّحت", value: toArabicNum(aiSummary!.correctedMistakes) },
-      { label: "التلميحات", value: toArabicNum(aiSummary!.peeks) },
-    ] : [
-      { label: "الآيات", value: startAyah === endAyah ? toArabicNum(startAyah) : `${toArabicNum(startAyah)}–${toArabicNum(endAyah)}` },
-    ]),
-  ];
+  // The session summary (counts, accuracy, weakest places) is switched off: the automatic
+  // counts were not reliable enough to show the reader. Only the end of the session and the
+  // assignment hand-in state remain.
+  void aiSummary; void weakest;
+  const { surahName, mode } = result;
 
   return (
     <ReaderSheet
-      title="ملخص الجلسة"
+      title="انتهت الجلسة"
       subtitle={`${kindLabel ?? MODE_LABEL[mode]} · ${surahName}`}
       onClose={onClose}
       footer={(
@@ -104,79 +93,6 @@ export default function RecitationResultSheet({
       )}
     >
       {notice}
-
-      {hasAi && (
-        <div className="text-center pt-1 pb-4">
-          <p className="tby-sheet-muted font-readex text-[11px]">الدقة</p>
-          <p className="font-readex text-3xl font-bold leading-tight mt-0.5" style={{ color: "var(--mushaf-primary)" }}>
-            {aiSummary!.accuracyPercent === null ? "—" : `${toArabicNum(aiSummary!.accuracyPercent)}٪`}
-          </p>
-          {aiSummary!.accuracyPercent === null && (
-            <p className="tby-sheet-muted font-readex text-[11px] mt-1">العينة أقصر من أن تُحسب لها دقة ذات معنى</p>
-          )}
-        </div>
-      )}
-
-      <div className="grid grid-cols-3 gap-2">
-        {tiles.map((tile) => (
-          <div key={tile.label} className="tby-sheet-card px-2 py-2.5 text-center min-w-0">
-            <div
-              className="font-readex text-lg font-bold leading-none tabular-nums"
-              style={tile.tone === "error" ? { color: "var(--mushaf-error)" } : undefined}
-            >
-              {tile.value}
-            </div>
-            <div className="tby-sheet-muted font-readex text-[11px] mt-1.5 truncate">{tile.label}</div>
-          </div>
-        ))}
-      </div>
-
-      {hasAi && aiSummary!.unconfirmed > 0 && (
-        <p className="tby-sheet-muted font-readex text-[11px] mt-3 leading-relaxed">
-          {toArabicNum(aiSummary!.unconfirmed)} موضع لم يتأكد بسبب الثقة أو جودة الصوت، فلم يُحتسب خطأ.
-        </p>
-      )}
-
-      {weakest.length > 0 && (
-        <section className="mt-5" aria-label="أضعف المواضع">
-          <h3 className="font-readex text-sm font-bold mb-2">أضعف المواضع</h3>
-          <ul className="space-y-1.5">
-            {weakest.map((entry) => (
-              <li key={entry.verseKey} className="tby-sheet-card px-3 py-2.5 flex items-center justify-between gap-2">
-                <span className="font-amiri text-base font-bold">{ayahLabel(entry.verseKey)}</span>
-                <span className="tby-sheet-muted font-readex text-[11px]">
-                  {[
-                    entry.confirmed ? `${toArabicNum(entry.confirmed)} خطأ` : null,
-                    entry.corrected ? `${toArabicNum(entry.corrected)} مصحَّح` : null,
-                    entry.peeks ? `${toArabicNum(entry.peeks)} تلميح` : null,
-                  ].filter(Boolean).join(" · ")}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {suggestion && (
-        <section className="mt-5 tby-sheet-card px-3.5 py-3" aria-label="اقتراح المراجعة">
-          <p className="font-readex text-[11px] font-bold" style={{ color: "var(--mushaf-primary)" }}>اقتراح المراجعة</p>
-          <p className="font-readex text-sm mt-1 leading-relaxed">{suggestion}</p>
-        </section>
-      )}
-
-      {hasAi && (
-        <details className="mt-4 group">
-          <summary className="tby-sheet-muted font-readex text-[11px] cursor-pointer select-none list-none inline-flex items-center gap-1">
-            <Icon name="info" size={13} />
-            كيف تُحسب الدقة؟
-          </summary>
-          <p className="tby-sheet-muted font-readex text-[11px] leading-relaxed mt-2">
-            الدقة = الكلمات الصحيحة من أول محاولة ÷ (الصحيحة + الأخطاء المؤكدة + الأخطاء المصحَّحة).
-            التلميحات لا تُعدّ أخطاء، والانحرافات التي لم تتأكد لا تُحتسب. تبيان AI يقارن ما يسمعه
-            بنص المصحف الكنسي فقط، ولا يقيّم أحكام التجويد.
-          </p>
-        </details>
-      )}
 
       {onOpenHistory && (
         <button

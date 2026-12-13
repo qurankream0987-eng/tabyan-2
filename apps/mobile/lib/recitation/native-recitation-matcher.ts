@@ -114,7 +114,7 @@ function tokenCount(text: string) {
  * controller's `feed(text, itemId, isFinal)` contract. Partials only move the
  * provisional pointer; words are committed and judged from final transcripts.
  * Strict: a wrong or missing word stops the reader on it, and nothing after it
- * counts until it is read right (or shown by a hint and then read).
+ * counts until it is read right or shown by a hint.
  */
 export class NativeQuranLiveMatcher {
   private readonly matcher: QuranLiveMatcher;
@@ -219,7 +219,9 @@ export class NativeQuranLiveMatcher {
   /**
    * Hint for a reciter who is stuck: reveals the word after the reading pointer
    * (level 1), the next three words (2) or the rest of that ayah (3). Hinted
-   * words are recorded as peeks, never as correct words or mistakes.
+   * words are recorded as peeks, never as correct words or mistakes; a hint on the
+   * word the reader is stopped on ends the stop, and the rest of an ayah moves him
+   * on to the next one.
    */
   peek(level: 1 | 2 | 3): NativeRecitationMatch | null {
     const start = this.engine.strictHoldAt ?? Math.max(this.readingIndex + 1, this.matcher.committedIndex());
@@ -233,8 +235,25 @@ export class NativeQuranLiveMatcher {
       indices.push(index);
     }
     this.engine.peekIndices(indices);
+    // The rest of the ayah shown: the reader goes on from the next ayah. Saying the shown
+    // words anyway still works (they are a repeat behind the pointer).
+    if (level === 3 && indices.length) {
+      const next = indices[indices.length - 1] + 1;
+      if (this.matcher.advanceTo(next)) {
+        this.engine.setStart(next);
+        this.readingIndex = next - 1;
+      }
+    }
     const base = this.lastResult ?? this.emptyResult();
-    this.lastResult = { ...base, wordFeedback: this.wordFeedback(), changedWordStates: [], stable: false };
+    this.lastResult = {
+      ...base,
+      reading: this.matcher.wordAt(this.readingIndex) ?? null,
+      readingWords: this.readingIndex + 1,
+      revealedWords: this.matcher.revealedSnapshot(),
+      wordFeedback: this.wordFeedback(),
+      changedWordStates: [],
+      stable: false,
+    };
     return this.lastResult;
   }
 

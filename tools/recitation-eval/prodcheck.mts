@@ -59,7 +59,7 @@ socket.on("message", (raw) => {
     lags.push(Date.now() - streamStartedAt);
     const event = message.event ?? message;
     if (event.isFinal ?? event.final) finals.push(String(event.text));
-    console.log(`${String(Date.now() - streamStartedAt).padStart(6)} ms ${event.isFinal ?? event.final ? "final  " : "partial"} ${event.text}`);
+    console.log(`${String(Date.now() - streamStartedAt).padStart(6)} ms ${event.isFinal ?? event.final ? "final  " : "partial"} ${event.text}${event.wordConfidences ? ` [${event.wordConfidences.join(",")}]` : ""}`);
   } else if (message.t === "finalized") {
     void finish();
   } else if (message.t === "error") {

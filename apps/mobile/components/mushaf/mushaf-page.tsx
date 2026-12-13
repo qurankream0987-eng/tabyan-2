@@ -27,6 +27,10 @@ const ILLUMINATED_PAGES: Record<number, { source: number; left: number; top: num
 export const PAGE_ASPECT = 622 / 917;
 /** Glyph size used to measure the widest line before fitting it to the page. */
 const MEASURE_SIZE = 100;
+/** Space each side of a word line, inside its row (styles.wordLine). */
+const LINE_PADDING = 8;
+/** How far a page's type may shrink for its lines to hold on one line each. */
+const MIN_FIT_SCALE = 0.9;
 const BASMALAH_TEXT = "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ";
 /** The web surah ornament (932×154): an empty cartouche between two medallions. */
 const ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
@@ -93,9 +97,33 @@ function recitedInk(style: ReturnType<typeof wordStyle>) {
   return [style, { textShadowColor: color, textShadowRadius: 0.4, textShadowOffset: { width: 0, height: 0 } }];
 }
 
+const lastRangeVerse = new WeakMap<ReadonlySet<string>, number>();
+const verseOrder = (verseKey: string) => {
+  const [surah, ayah] = verseKey.split(":").map(Number);
+  return surah * 1000 + ayah;
+};
+/** Whether the verse comes after every verse of the range. */
+function isAfterRange(verseKey: string, rangeKeys: ReadonlySet<string>) {
+  if (rangeKeys.size === 0) return false;
+  let last = lastRangeVerse.get(rangeKeys);
+  if (last === undefined) {
+    last = Math.max(...[...rangeKeys].map(verseOrder));
+    lastRangeVerse.set(rangeKeys, last);
+  }
+  return verseOrder(verseKey) > last;
+}
+
 function wordStyle(word: LineWord, recitation: MushafRecitationState | undefined, highlightVerseKey: string | null | undefined) {
   if (!recitation) return word.verseKey === highlightVerseKey ? styles.highlighted : null;
-  if (!recitation.rangeKeys.has(word.verseKey)) return recitation.plainOutside ? null : { color: MUSHAF_COLORS.outOfRange };
+  if (!recitation.rangeKeys.has(word.verseKey)) {
+    // Reading from anywhere loads the text page by page and may go on into the next surah: the
+    // words after what is loaded are the reader's next words, hidden like the rest (Al-Hashr
+    // under the end of Al-Mujadila on page 545 showed in full until its text was loaded).
+    if (recitation.plainOutside && recitation.showOtherSurahs && recitation.hideMode !== "visible_review" && isAfterRange(word.verseKey, recitation.rangeKeys)) {
+      return word.type === 0 ? HIDDEN : word.type === 1 ? { color: MUSHAF_COLORS.marker } : null;
+    }
+    return recitation.plainOutside ? null : { color: MUSHAF_COLORS.outOfRange };
+  }
   // Ayah markers and pause marks stay visible as the reciter's reference; on a hidden page
   // the markers are gold, so the blank lines still read as a page of ayahs.
   if (word.type !== 0) return word.type === 1 && recitation.hideMode !== "visible_review" ? { color: MUSHAF_COLORS.marker } : null;
@@ -103,12 +131,12 @@ function wordStyle(word: LineWord, recitation: MushafRecitationState | undefined
   const feedback = recitation.wordFeedback.get(key);
   // Hidden words keep their glyphs (drawn in the paper colour), so the page never reflows as they appear.
   // A word the engine judged is shown once read (corrected, hinted); a mistake not yet read right stays a block.
-  // full_hide keeps the whole range blank, as on the web.
+  // full_hide keeps the whole range blank, as on the web, except a word the reader asked to see by a hint.
   const hidden = recitation.hideMode === "full_hide" || (!recitation.revealedKeys.has(key)
     && (recitation.hideMode === "progressive_reveal" || (recitation.hideMode === "first_word" && word.position !== 1)));
   // The word the reader is stopped on is marked where it is, without giving it away.
   if (hidden && feedback === "mistake") return HIDDEN_MISTAKE;
-  if (recitation.hideMode === "full_hide") return HIDDEN;
+  if (recitation.hideMode === "full_hide") return feedback === "peeked" ? styles.peeked : HIDDEN;
   if (!feedback && hidden) return HIDDEN;
   const current = recitation.currentWord?.verseKey === word.verseKey
     && recitation.currentWord.position === word.position;
@@ -196,11 +224,23 @@ function MushafPage({
   const lineWidths = measuredPage.page === data.p ? measuredPage.widths : new Map<number, number>();
 
   const measured = wordLines.length > 0 && wordLines.every((line) => lineWidths.has(line.line));
+  // A glyph line is not quite as wide at the page size as its measure scaled: on a narrow phone the
+  // widest line could run past the row and wrap, its end (an ayah marker) drawn under the line and
+  // cut off. A line that wraps shrinks the page's type a step, until every line holds on one.
+  const [fit, setFit] = useState({ page: data.p, width, scale: 1 });
+  const fitScale = fit.page === data.p && fit.width === width ? fit.scale : 1;
   // The widest line fills the page width, as in the printed Mushaf (web: canvas measureText).
   const widest = Math.max(0, ...lineWidths.values());
   const fontSize = measured && widest > 0
-    ? Math.min((width * (plain ? 0.9 : 0.94) * MEASURE_SIZE) / widest, fillWidth ? Infinity : maxFontSizeFor(layout.variant, height))
+    ? Math.min((Math.min(width * (plain ? 0.9 : 0.94), width - 2 * LINE_PADDING - 2) * MEASURE_SIZE * fitScale) / widest, fillWidth ? Infinity : maxFontSizeFor(layout.variant, height))
     : 0;
+  function onLineLaidOut(event: NativeSyntheticEvent<TextLayoutEventData>) {
+    if (event.nativeEvent.lines.length <= 1) return;
+    setFit((previous) => {
+      const scale = previous.page === data.p && previous.width === width ? previous.scale : 1;
+      return scale <= MIN_FIT_SCALE ? previous : { page: data.p, width, scale: Math.max(MIN_FIT_SCALE, scale * 0.98) };
+    });
+  }
 
   // fillWidth sets an opening page's short lines larger than its printed grid allows, so its rows
   // are spaced for that size, and the paper ends below them instead of keeping the printed height.
@@ -327,7 +367,7 @@ function MushafPage({
         }
         return (
           <View key={`l-${line.line}`} style={[styles.row, { top, height: wordRowH }]}>
-            <Text allowFontScaling={false} style={[styles.wordLine, { fontFamily: family, fontSize }, lineBox, recitation ? null : styles.boldInk]}>
+            <Text allowFontScaling={false} onTextLayout={onLineLaidOut} style={[styles.wordLine, { fontFamily: family, fontSize }, lineBox, recitation ? null : styles.boldInk]}>
               {line.words!.map((word, index) => [
                 // A narrower gap than the font's space, as on the printed page (QCF_WORD_GAP).
                 index > 0 ? <Text key={`g${index}`} style={{ fontSize: fontSize * QCF_WORD_GAP }}> </Text> : null,
@@ -387,7 +427,7 @@ function SurahBanner({ name, number, width, rowH }: { name: string; number?: num
       <SurahBannerArt width={width} height={bandH} />
       <View style={[styles.titleBox, box]}>
         {calligraphy ? (
-          <Text allowFontScaling={false} accessibilityLabel={`سورة ${name}`} style={[styles.surahGlyph, { fontSize: glyphSize, lineHeight: box.height, ...(SURAH_TITLE_STRETCH !== 1 ? { transform: [{ scaleX: SURAH_TITLE_STRETCH }] } : {}) }]} numberOfLines={1}>
+          <Text allowFontScaling={false} accessibilityLabel={`سورة ${name}`} style={[styles.surahGlyph, { fontSize: glyphSize, lineHeight: box.height, ...(SURAH_TITLE_STRETCH !== 1 ? { transform: [{ scaleX: SURAH_TITLE_STRETCH }] } : {}) }]} numberOfLines={1} ellipsizeMode="clip">
             {surahNameGlyph(number)}
           </Text>
         ) : (
@@ -414,7 +454,7 @@ const styles = StyleSheet.create({
   row: { position: "absolute", left: 0, right: 0, alignItems: "center", justifyContent: "center" },
   rule: { position: "absolute", left: "4%", right: "4%", height: StyleSheet.hairlineWidth, backgroundColor: MUSHAF_COLORS.rule },
   // Spanning the row keeps the overhang of a line's first and last glyphs inside the text box (Android clips it).
-  wordLine: { color: MUSHAF_COLORS.ink, includeFontPadding: false, textAlign: "center", alignSelf: "stretch", paddingHorizontal: 8 },
+  wordLine: { color: MUSHAF_COLORS.ink, includeFontPadding: false, textAlign: "center", alignSelf: "stretch", paddingHorizontal: LINE_PADDING },
   // The page-1 basmala glyphs overhang their advance; padding keeps the first stroke in view.
   basmalaLine: { alignSelf: "stretch", paddingHorizontal: 12 },
   surahBand: { alignItems: "center", justifyContent: "center", overflow: "hidden" },

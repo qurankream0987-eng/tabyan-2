@@ -964,10 +964,24 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     const previous = peekLevelRef.current;
     const level = (previous && now - previous.at < 4_000 ? Math.min(3, previous.level + 1) : 1) as 1 | 2 | 3;
     peekLevelRef.current = { level, at: now };
-    for (const index of engine.peek(level)) peekedRef.current.add(index);
+    const shown = engine.peek(level);
+    for (const index of shown) peekedRef.current.add(index);
+    // بقية الآية مكشوفة: يكمل القارئ من الآية التالية بدل أن يُبحث عنه فيها.
+    if (level === 3 && shown.length) {
+      const next = shown[shown.length - 1] + 1;
+      if (matcher.advanceTo(next)) engine.setStart(next);
+    }
+    // الكلمات المتوقعة لتلاوي تبدأ من الموضع الجديد فوراً، لا من الكلمة المُلمَّح بها.
+    const expected: string[] = [];
+    for (let index = engine.strictHoldAt ?? matcher.committedIndex(); expected.length < 12; index += 1) {
+      const text = matcher.wordAt(index)?.normalizedText;
+      if (!text) break;
+      expected.push(text);
+    }
+    live.noteExpected(expected);
     traceAi("RECITATION_PEEK", { level });
     publishLiveReveal(matcher.revealedSnapshot(), matcher.wordAt(matcher.committedIndex() - 1), false);
-  }, [publishLiveReveal]);
+  }, [live, publishLiveReveal]);
 
   const handleTranscript = useCallback((event: TranscriptEvent) => {
     const isTarteelTrial = import.meta.env.DEV && event.itemId.startsWith("tarteel-");

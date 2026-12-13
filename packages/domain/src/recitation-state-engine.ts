@@ -226,6 +226,7 @@ export class RecitationStateEngine {
       if (this.stateAt(index) === "CORRECT" || this.stateAt(index) === "CORRECTED") continue;
       this.setState(index, "PEEKED", changed);
     }
+    this.releaseHoldIfShown(indices);
     this.record({ kind: "PEEK", index: start, word: this.ref(start), tier: "HIGH", at: this.now(), peekLevel: level });
     return indices;
   }
@@ -239,6 +240,7 @@ export class RecitationStateEngine {
       if (state === "PEEKED" || state === "CORRECT" || state === "CORRECTED") continue;
       this.setState(index, "PEEKED", changed);
     }
+    this.releaseHoldIfShown(indices);
     const revealed = [...changed];
     if (revealed.length) {
       const first = revealed[0];
@@ -500,11 +502,22 @@ export class RecitationStateEngine {
    * the rest of an ayah must not freeze the reading that follows it.
    */
   private holdOn(index: number, changed: Set<number>) {
+    // A word the reader was shown never stops him again, said or not.
+    if (this.states.get(index) === "PEEKED") return;
     const record = this.errors.get(index);
     if (!record || record.event.status === "corrected" || record.event.status === "dismissed") return;
     record.event.status = "confirmed";
     if (this.states.get(index) !== "PEEKED") this.setState(index, "CONFIRMED_ERROR", changed);
     if (this.holdAt === null) this.holdAt = index;
+  }
+
+  /**
+   * A hint on the word the reader is stopped on ends the stop: the word stays a hint, and he
+   * may read it or go straight on. Waiting for him to say a word he was just shown kept him
+   * stuck on it, and after a hint for the rest of the ayah, stuck on the whole ayah.
+   */
+  private releaseHoldIfShown(indices: readonly number[]) {
+    if (this.holdAt !== null && indices.includes(this.holdAt)) this.holdAt = null;
   }
 
   /** A single short word missing between words heard: more likely unheard than left out. */

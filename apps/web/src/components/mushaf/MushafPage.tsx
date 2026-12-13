@@ -67,7 +67,8 @@ function getWordOpacity(
   if (w.type === 1) return rec.hideAyahMarkers ? 0 : 1;
   if (w.type !== 0) return 1; // علامات الوقف ظاهرة
   const positions = wordPositions.get(w.verseKey);
-  if (rec.hideMode === "full_hide") return 0;
+  // الإخفاء الكامل يُبقي النطاق فارغاً، إلا كلمة طلب القارئ كشفها بالتلميح.
+  if (rec.hideMode === "full_hide") return rec.wordStates?.get(`${w.verseKey}:${w.position}`) === "PEEKED" ? 1 : 0;
   if (rec.hideMode === "first_word") {
     return w.position === (positions?.[0] ?? -1) ? 1 : 0;
   }

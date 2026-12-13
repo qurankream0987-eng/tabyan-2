@@ -9,7 +9,7 @@ export function CompanyFooterInfo({ style }: { style?: StyleProp<ViewStyle> }) {
   return (
     <View style={[styles.box, style]}>
       <Text selectable style={[styles.line, { color: colors.muted }]}>{COMPANY_INFO.copyright}</Text>
-      <Text selectable style={[styles.line, { color: colors.muted }]}>Address: {COMPANY_INFO.address}</Text>
+      <Text selectable style={[styles.line, { color: colors.muted }]}>{COMPANY_INFO.footerAddress}</Text>
       <Text style={[styles.line, { color: colors.muted }]}>
         Phone:{" "}
         <Text accessibilityRole="link" onPress={() => open(COMPANY_INFO.phoneHref)} style={[styles.link, { color: colors.primary }]}>{COMPANY_INFO.displayPhone}</Text>

@@ -174,6 +174,24 @@ describe("RecitationStateEngine", () => {
     expect(matcher.committedIndex()).toBe(10);
   });
 
+  it("a hint on the held word ends the strict hold; the rest of the ayah moves the reader on", () => {
+    const { engine, matcher, say } = session({ strict: true });
+    say([...spoken(0, 5), "سمعنا", ...spoken(6, 12)]);
+    expect(engine.strictHoldAt).toBe(5);
+    const shown = engine.peek(3);
+    expect(shown[0]).toBe(5);
+    expect(engine.strictHoldAt).toBeNull();
+    const next = shown.at(-1)! + 1;
+    expect(matcher.advanceTo(next)).toBe(true);
+    engine.setStart(next);
+    // يكمل من الآية التالية مباشرة دون أن يقرأ الكلمات المكشوفة.
+    say(spoken(next, next + 4));
+    expect(engine.strictHoldAt).toBeNull();
+    expect(engine.stateAt(next)).toBe("CORRECT");
+    expect(matcher.committedIndex()).toBe(next + 4);
+    expect(engine.stateAt(5)).toBe("PEEKED");
+  });
+
   it("non-strict mode records the error and keeps following", () => {
     const { engine, matcher, say } = session();
     say([...spoken(0, 5), "سمعنا", ...spoken(6, 16)]);

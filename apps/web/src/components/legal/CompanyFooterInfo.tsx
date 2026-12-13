@@ -6,7 +6,7 @@ export default function CompanyFooterInfo({ className = "" }: { className?: stri
   return (
     <div className={`space-y-1.5 text-center font-readex text-xs leading-relaxed text-muted-foreground/80 ${className}`}>
       <p dir="ltr">{COMPANY_INFO.copyright}</p>
-      <p dir="ltr">Address: {COMPANY_INFO.address}</p>
+      <p dir="ltr">{COMPANY_INFO.footerAddress}</p>
       <p dir="ltr" className="flex flex-wrap items-center justify-center gap-x-2">
         <span>Phone: <a href={COMPANY_INFO.phoneHref} className={link}>{COMPANY_INFO.displayPhone}</a></span>
         <span aria-hidden>|</span>

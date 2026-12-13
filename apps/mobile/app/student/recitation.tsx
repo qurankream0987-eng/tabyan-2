@@ -21,7 +21,7 @@ import {
 } from "../../lib/recitation/native-recitation";
 import { ensurePageFont, loadMushafPage, loadRangeWords, loadSearchIndex } from "../../lib/mushaf/mushaf-assets";
 import { AnywhereRecitationMatcher, type RecitationLocation } from "../../lib/recitation/recitation-anywhere";
-import { MUSHAF_COLORS, type MushafHideMode } from "../../components/mushaf/mushaf-page";
+import { type MushafHideMode } from "../../components/mushaf/mushaf-page";
 import { trpc } from "../../lib/trpc";
 import { StudentScreen } from "../../components/student/student-screen";
 import { LiveRecitationScreen } from "../../components/recitation/live-recitation-screen";
@@ -463,6 +463,7 @@ export default function NativeRecitationScreen() {
     hintLevelRef.current = { level, at: now };
     const next = matcher.peek(level);
     if (next) setMatch(next);
+    controllerRef.current?.refreshExpected();
   }
 
   async function pauseSession() {
@@ -795,8 +796,6 @@ export default function NativeRecitationScreen() {
       {phase === "user-ended" ? (
         <Card style={styles.finishedCard}>
           <Badge label="انتهت الجلسة" tone="success" style={styles.badgeEnd} />
-          <Text style={[styles.cardTitle, { color: colors.text }]}>ملخص الجلسة</Text>
-          <SessionSummary summary={summary} mistakes={mistakes} durationSeconds={endedDuration ?? 0} colors={colors} />
           {assignment ? (
             <>
               <Text style={[styles.bodyText, { color: submitState === "failed" ? colors.danger : colors.text }]}>
@@ -808,13 +807,10 @@ export default function NativeRecitationScreen() {
               {submitState === "failed" ? (
                 <Button label="إعادة الإرسال" variant="secondary" icon="refresh" onPress={() => void submitAssignment()} />
               ) : null}
-              <Text style={[styles.smallText, { color: colors.muted }]}>
-                الأرقام محسوبة على جهازك آلياً، والتقييم لمعلمك.
-              </Text>
             </>
           ) : (
             <Text style={[styles.smallText, { color: colors.muted }]}>
-              جلسة عامة للتدريب — لا تُحتسب كواجب أو تقييم. الملخص محسوب على جهازك فقط.
+              جلسة عامة للتدريب — لا تُحتسب كواجب أو تقييم.
             </Text>
           )}
           {errorText ? <Text style={[styles.smallText, { color: colors.muted }]}>{errorText}</Text> : null}
@@ -832,12 +828,6 @@ export default function NativeRecitationScreen() {
         <Card style={styles.finishedCard}>
           <Badge label="لم تُسجّل نتيجة" tone="danger" style={styles.badgeEnd} />
           <Text style={[styles.bodyText, { color: colors.text }]}>{errorText ?? "تعذر إكمال الاتصال."}</Text>
-          {summary && summary.wordsRecited > 0 ? (
-            <>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>ما سُمع قبل التوقف</Text>
-              <SessionSummary summary={summary} mistakes={mistakes} colors={colors} />
-            </>
-          ) : null}
           <Button label="جلسة جديدة" icon="refresh" onPress={() => resetScreen()} />
           {sessionIdRef.current ? (
             <Button label="إعادة محاولة إغلاق الجلسة" variant="secondary" icon="refresh" onPress={() => void retrySessionCleanup()} />
@@ -944,8 +934,7 @@ function AssignmentList({
             ) : null}
             {result && assignment.status !== "reviewed" ? (
               <Text style={[styles.smallText, { color: colors.muted }]}>
-                آخر تسليم{assignment.submittedAt ? ` (${formatDate(assignment.submittedAt)})` : ""}: {result.wordsRecited} من {result.totalWords} كلمة
-                {" · "}{result.confirmedMistakes} خطأ · {result.correctedWords} مصحّحة · {formatDuration(result.durationSeconds)}
+                آخر تسليم{assignment.submittedAt ? ` (${formatDate(assignment.submittedAt)})` : ""} · {formatDuration(result.durationSeconds)}
               </Text>
             ) : null}
             {canRecite ? (
@@ -963,71 +952,6 @@ function AssignmentList({
         );
       })}
     </Card>
-  );
-}
-
-/** Local session summary computed on the device by the shared state engine. */
-function SessionSummary({
-  summary,
-  mistakes,
-  durationSeconds,
-  colors,
-}: {
-  summary: NativeRecitationSummary | null;
-  mistakes: NativeRecitationMistake[];
-  durationSeconds?: number;
-  colors: ReturnType<typeof useTheme>["colors"];
-}) {
-  const rows: { label: string; value: string; color: string }[] = [
-    { label: "الكلمات التي قرأتها", value: `${summary?.wordsRecited ?? 0} من ${summary?.totalWords ?? 0} كلمة`, color: colors.primary },
-    { label: "الأخطاء", value: `${summary?.confirmedMistakes ?? 0}`, color: colors.danger },
-    { label: "الكلمات المصحّحة", value: `${summary?.correctedWords ?? 0}`, color: colors.success },
-    { label: "التلميحات", value: `${summary?.peekedWords ?? 0}`, color: MUSHAF_COLORS.peeked },
-  ];
-  if (durationSeconds !== undefined) {
-    rows.push({ label: "المدة", value: formatDuration(durationSeconds), color: colors.text });
-  }
-  return (
-    <View style={styles.summaryList}>
-      {rows.map((row) => (
-        <View key={row.label} style={[styles.summaryRow, { borderBottomColor: colors.border }]}>
-          <Text style={[styles.summaryLabel, { color: colors.muted }]}>{row.label}</Text>
-          <Text style={[styles.summaryValue, { color: row.color }]}>{row.value}</Text>
-        </View>
-      ))}
-      {mistakes.length ? <MistakeList mistakes={mistakes} colors={colors} /> : null}
-    </View>
-  );
-}
-
-const OUTCOME: Record<NativeRecitationMistake["outcome"], string> = {
-  corrected: "صحّحتها",
-  hinted: "بالتلميح",
-  uncorrected: "لم تُصحَّح",
-};
-
-/** The words the reader was stopped on: the Mushaf word, where it is, what was said instead, and how it ended. */
-function MistakeList({ mistakes, colors }: { mistakes: NativeRecitationMistake[]; colors: ReturnType<typeof useTheme>["colors"] }) {
-  const tone = (outcome: NativeRecitationMistake["outcome"]) =>
-    outcome === "corrected" ? colors.success : outcome === "hinted" ? MUSHAF_COLORS.peeked : colors.danger;
-  return (
-    <View style={styles.mistakes}>
-      <Text style={[styles.mistakesTitle, { color: colors.text }]}>الكلمات الخطأ</Text>
-      {mistakes.map((mistake) => {
-        const [surah, ayah] = mistake.verseKey.split(":").map(Number);
-        return (
-          <View key={mistake.key} style={[styles.mistakeRow, { borderColor: colors.border, backgroundColor: colors.input }]}>
-            <View style={styles.mistakeHead}>
-              <Text style={[styles.mistakeWord, { color: tone(mistake.outcome) }]}>{mistake.text}</Text>
-              <Text style={[styles.mistakeOutcome, { color: tone(mistake.outcome), borderColor: tone(mistake.outcome) }]}>{OUTCOME[mistake.outcome]}</Text>
-            </View>
-            <Text style={[styles.mistakeDetail, { color: colors.muted }]}>
-              {`سورة ${SURAHS[surah - 1]?.name ?? surah} · الآية ${ayah} · ${mistake.heard ? `قلت: «${mistake.heard}»` : "لم تُقرأ"}`}
-            </Text>
-          </View>
-        );
-      })}
-    </View>
   );
 }
 

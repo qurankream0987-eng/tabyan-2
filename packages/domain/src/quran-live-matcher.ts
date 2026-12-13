@@ -130,6 +130,8 @@ const LARGE_JUMP_MIN_MATCHES = 3;
 const JUMP_MIN_MATCHES = 3;
 /** عدد الكلمات الأحدث المستعملة لاستعادة الموضع حين يفشل الذيل كاملاً. */
 const RECENT_SUFFIX_TOKENS = 6;
+/** How far on in the ayah a lone word heard is taken for the reader ahead rather than a wrong word. */
+const AHEAD_IN_AYAH_WORDS = 8;
 
 /** ترقيم مخرجات ASR فقط؛ النص القرآني الكنسي لا يمر من هنا إلا بعد تطبيعه. */
 const ASR_PUNCTUATION = /[.,!?;:"'()[\]{}«»<>\-–—…،؛؟٪]/g;
@@ -486,6 +488,29 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     return true;
   }
 
+  /**
+   * Moves the committed position forward past words the reader was shown (a hint for the
+   * rest of an ayah), so he goes on from the next ayah instead of being searched for there.
+   * The words passed are not heard: their state stays with the caller (a hint).
+   */
+  advanceTo(index: number): boolean {
+    if (index <= this.committed || index > this.words.length) return false;
+    for (let i = this.committed; i < index; i += 1) this.markRevealed(this.words[i]);
+    this.committed = index;
+    this.committedCurrent = this.words[index - 1];
+    this.provisional = null;
+    this.provisionalIndex = -1;
+    this.stability = 0;
+    this.mode = "tracking";
+    this.mismatchCount = 0;
+    this.unmatchedFinal = [];
+    this.unmatchedFinalConfidences = [];
+    this.carry = [];
+    this.carryConfidences = [];
+    this.seen.clear();
+    return true;
+  }
+
   private optionalBasmalaIsAhead() {
     if (!this.options.ignoreOptionalBasmala) return false;
     const anchor = Math.max(0, this.committed - 1);
@@ -822,6 +847,13 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     for (let index = commitEnd; index < end; index += 1) if (this.words[index].verseKey !== lastRead.verseKey) return [];
     const recent = new Set(this.words.slice(Math.max(0, commitEnd - 3), commitEnd).map((word) => word.normalizedText));
     if (trailing.some((op) => recent.has(op.heard))) return [];
+    // A word a little further on in the same ayah is the reader ahead, the words between cut
+    // short past recognition (Al-Mujadila 22: «ال يوا من حا» then «الله» for «الآخر يوادون من
+    // حاد الله»): it waits for the next phrase to place it, it is no wrong reading of the next word.
+    for (let index = end; index < Math.min(this.words.length, commitEnd + AHEAD_IN_AYAH_WORDS); index += 1) {
+      if (this.words[index].verseKey !== lastRead.verseKey) break;
+      if (trailing.some((op) => op.heard === this.words[index].normalizedText || op.heard === this.alternates[index])) return [];
+    }
     // Only recitation counts as a wrong word: a word of the Quran (another ayah's ending), or
     // one close to the word expected. Talk or noise heard there is not a reading of it.
     if (trailing.some((op, k) => !this.isQuranWord(op.heard) && charDistance(op.heard, this.words[commitEnd + k].normalizedText) > 0.5)) return [];
@@ -969,7 +1001,13 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
         heardOffset = heard.length - RECENT_SUFFIX_TOKENS;
       }
     }
-    if (!alignment || alignment.confidence < this.options.confidenceThreshold) {
+    // A final phrase that is the very next words, each heard as itself cut short or with a letter
+    // lost («يوا» for «يوادون»), is that reading: a recognizer that sends a word an item gives a
+    // lone misheard word too little evidence to pass the threshold, and the pointer would lag.
+    const nextWordsMisheard = !!alignment && event.isFinal && heardOffset === 0
+      && alignment.start === this.committed
+      && alignment.ops.every((op, k) => op.kind === "match" && op.index === this.committed + k);
+    if (!alignment || (!nextWordsMisheard && alignment.confidence < this.options.confidenceThreshold)) {
       // A partial whose first words are exactly the next words, followed by a token
       // still forming or noise: the pointer may follow the words heard whole.
       const lead = alignment && !event.isFinal ? this.leadingRun(alignment) : -1;

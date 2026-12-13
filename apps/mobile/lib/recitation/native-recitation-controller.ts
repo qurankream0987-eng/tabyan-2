@@ -78,6 +78,8 @@ export interface NativeMatcherLike {
 const SOCKET_OPEN = 1;
 /** Audio captured before the provider is ready is kept up to this long. */
 const MAX_PENDING_AUDIO_SECONDS = 20;
+/** Audio sent but not yet decoded into a final transcript, kept to send again after a drop. */
+const MAX_UNCONFIRMED_AUDIO_SECONDS = 15;
 /** Same recovery the web session uses: a broken stream can be opened again; auth and policy errors cannot. */
 const RETRYABLE_GATEWAY_ERRORS = new Set(["PROVIDER_STREAM_ERROR", "PROVIDER_CLOSED", "SESSION_IDLE"]);
 /** A weak mobile network drops often and comes back within seconds: three tries a drop, eight drops a session. */
@@ -156,6 +158,13 @@ export class NativeRecitationControllerCore {
   /** Speech-band filter then automatic gain, on mono audio at the device rate. */
   private readonly condition: (samples: Float32Array, sampleRate: number) => Float32Array;
   private pendingAudioSeconds = 0;
+  /**
+   * Audio the provider had but had not turned into a final transcript yet. A dropped socket
+   * takes that speech with it: the reader is then stopped on a word he did say. It goes out
+   * again first on the new socket; a word decoded twice is a repeat, which costs nothing.
+   */
+  private unconfirmedAudio: { samples: Float32Array; sampleRate: number }[] = [];
+  private unconfirmedAudioSeconds = 0;
   private stopFlight: Promise<boolean> | null = null;
   private stopping = false;
   private provider = "openai";
@@ -288,6 +297,13 @@ export class NativeRecitationControllerCore {
     this.streaming = false;
     this.clearStreamTimers();
     this.detachLiveSocket();
+    // Speech the dropped socket had not decoded yet goes out first on the next one.
+    const waiting = this.pendingAudio;
+    this.pendingAudio = [];
+    this.pendingAudioSeconds = 0;
+    for (const chunk of [...this.unconfirmedAudio, ...waiting]) this.bufferAudio(chunk.samples, chunk.sampleRate);
+    this.unconfirmedAudio = [];
+    this.unconfirmedAudioSeconds = 0;
     const delay = delays[this.reconnectBurst] ?? delays[delays.length - 1] ?? 0;
     this.reconnectBurst += 1;
     this.reconnectsUsed += 1;
@@ -313,6 +329,11 @@ export class NativeRecitationControllerCore {
    * Tells Tilawi which words come next, so a near miss stays the expected word.
    * Recovery, and a search that has not found a place, send nothing and stay open.
    */
+  /** After a hint moved the place being followed: tell Tilawi the new next words at once. */
+  refreshExpected() {
+    this.publishExpected();
+  }
+
   private publishExpected(mode?: "tracking" | "recovery") {
     const words = mode === "recovery" ? [] : this.matcher.expectedWords?.(12);
     if (!words) return;
@@ -380,6 +401,7 @@ export class NativeRecitationControllerCore {
         && message.wordConfidences.every((value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1)
         ? message.wordConfidences as number[]
         : undefined;
+      if (isFinal) this.confirmAudio();
       const match = this.matcher.feed(text, itemId, isFinal, wordConfidences);
       this.callbacks.onMatch?.(match);
       this.publishExpected(match.diagnostics.mode);
@@ -425,6 +447,7 @@ export class NativeRecitationControllerCore {
           this.bufferAudio(mono, buffer.sampleRate);
           return;
         }
+        this.keepUnconfirmed(mono, buffer.sampleRate);
         this.sendAudio(resampleMono([mono], buffer.sampleRate, this.targetSampleRate));
       },
     );
@@ -446,6 +469,23 @@ export class NativeRecitationControllerCore {
       const dropped = this.pendingAudio.shift()!;
       this.pendingAudioSeconds -= dropped.samples.length / dropped.sampleRate;
     }
+  }
+
+  private keepUnconfirmed(samples: Float32Array, sampleRate: number) {
+    if (!samples.length) return;
+    this.unconfirmedAudio.push({ samples, sampleRate });
+    this.unconfirmedAudioSeconds += samples.length / sampleRate;
+    while (this.unconfirmedAudioSeconds > MAX_UNCONFIRMED_AUDIO_SECONDS && this.unconfirmedAudio.length > 1) {
+      const dropped = this.unconfirmedAudio.shift()!;
+      this.unconfirmedAudioSeconds -= dropped.samples.length / dropped.sampleRate;
+    }
+  }
+
+  /** Everything said so far is in a final transcript: nothing left to send again. */
+  private confirmAudio() {
+    for (const item of this.items.values()) if (!item.final) return;
+    this.unconfirmedAudio = [];
+    this.unconfirmedAudioSeconds = 0;
   }
 
   private sendAudio(samples: Float32Array) {
@@ -475,6 +515,7 @@ export class NativeRecitationControllerCore {
     for (const chunk of pending) {
       // A send failure schedules a reconnect; don't keep streaming on the dead socket.
       if (this.closed || this.reconnectTimer) return;
+      this.keepUnconfirmed(chunk.samples, chunk.sampleRate);
       this.sendAudio(resampleMono([chunk.samples], chunk.sampleRate, this.targetSampleRate));
     }
     if (this.closed || this.reconnectTimer) return;
