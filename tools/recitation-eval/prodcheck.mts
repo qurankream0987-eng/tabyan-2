@@ -39,11 +39,13 @@ const openedAt = Date.now();
 let streamStartedAt = 0;
 const lags: number[] = [];
 const finals: string[] = [];
+const serverMs: number[] = [];
 const finish = async () => {
   socket.close();
   await trpc("recitation.cancel", { sessionId }, token).catch((error) => console.log("cancel failed", String(error)));
   lags.sort((a, b) => a - b);
   console.log("heard:", finals.join(" "));
+  if (serverMs.length) { serverMs.sort((a, b) => a - b); console.log(`server decode ms: median ${serverMs[serverMs.length >> 1]} p90 ${serverMs[Math.floor(serverMs.length * 0.9)]} max ${serverMs[serverMs.length - 1]}`); }
   console.log(`events ${lags.length} | first word after ${lags.length ? Math.round(firstAt) : -1} ms of audio`);
   process.exit(0);
 };
@@ -58,6 +60,7 @@ socket.on("message", (raw) => {
     if (!firstAt) firstAt = Date.now() - streamStartedAt;
     lags.push(Date.now() - streamStartedAt);
     const event = message.event ?? message;
+    if (process.env.TIMING && event.timing) serverMs.push(event.timing.providerDeltaReceivedAt - event.timing.backendAudioReceivedAt);
     if (event.isFinal ?? event.final) finals.push(String(event.text));
     console.log(`${String(Date.now() - streamStartedAt).padStart(6)} ms ${event.isFinal ?? event.final ? "final  " : "partial"} ${event.text}${event.wordConfidences ? ` [${event.wordConfidences.join(",")}]` : ""}`);
   } else if (message.t === "finalized") {

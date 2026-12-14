@@ -2,6 +2,9 @@ const path = require("path");
 const { getDefaultConfig } = require("expo/metro-config");
 
 const config = getDefaultConfig(__dirname);
+// The bundled Mushaf data pack (assets/mushaf/mushaf-data.mpack, scripts/build-mushaf-pack.mjs)
+// is a plain asset read on demand, never parsed into the JS bundle.
+config.resolver.assetExts = [...config.resolver.assetExts, "mpack"];
 // Expo inlines EXPO_PUBLIC_* at transform time. Separate Metro's persisted
 // transforms when the API target changes, so a preview cannot reuse a release
 // fallback compiled before the development origin was configured.

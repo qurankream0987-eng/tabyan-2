@@ -198,8 +198,40 @@ test("Native matcher exposes position and committed progression without a score 
   assert.equal("completionState" in result, false);
 });
 
-test("Native matcher lists confirmed word positions from final alignments only", () => {
+test("Native matcher shows the next words a partial heard exactly as read, and judges only from finals", () => {
   const matcher = new NativeQuranLiveMatcher(canonicalWords);
+  const partial = matcher.feed("بسم الله", "item-1", false);
+  assert.equal(partial.confirmedWordKeys.size, 0);
+  assert.equal(partial.wordFeedback.get("1:1:1"), "correct");
+  assert.equal(partial.wordFeedback.get("1:1:2"), "correct");
+  // A partial with a word not as written shows nothing past it and marks no mistake.
+  const forming = matcher.feed("بسم الله الرحيم", "item-1", false);
+  assert.equal(forming.wordFeedback.get("1:1:3"), undefined);
+  assert.equal([...forming.wordFeedback.values()].some((value) => value === "mistake" || value === "pending"), false);
+  const final = matcher.feed("بسم الله", "item-1", true);
+  assert.deepEqual([...final.confirmedWordKeys].sort(), ["1:1:1", "1:1:2"]);
+});
+
+test("A short last word of a partial may still be forming and is not shown early", () => {
+  const words = ["قال", "او", "اولئك"].map((displayText, index) => ({ surah: 2, ayah: 1, verseKey: "2:1", position: index + 1, displayText, normalizedText: normalizeQuranText(displayText) }));
+  const matcher = new NativeQuranLiveMatcher(words);
+  matcher.feed("قال", "item-1", true);
+  assert.equal(matcher.feed("او", "item-2", false).wordFeedback.get("2:1:2"), undefined);
+  // The final judges as without early display: the same states as a matcher that waits for finals.
+  const off = new NativeQuranLiveMatcher(words, { earlyReveal: "off" });
+  off.feed("قال", "item-1", true);
+  off.feed("او", "item-2", false);
+  assert.deepEqual([...matcher.feed("اولئك", "item-2", true).wordFeedback], [...off.feed("اولئك", "item-2", true).wordFeedback]);
+});
+
+test("Prefix reveal moves the pointer onto the next word from its first letters", () => {
+  const matcher = new NativeQuranLiveMatcher(canonicalWords, { earlyReveal: "prefix" });
+  matcher.feed("بسم الله", "item-1", true);
+  assert.equal(matcher.feed("الرح", "item-2", false).readingWords, 3);
+});
+
+test("Native matcher with earlyReveal off lists confirmed word positions from final alignments only", () => {
+  const matcher = new NativeQuranLiveMatcher(canonicalWords, { earlyReveal: "off" });
   const partial = matcher.feed("بسم الله", "item-1", false);
   assert.equal(partial.confirmedWordKeys.size, 0);
   const final = matcher.feed("بسم الله", "item-1", true);

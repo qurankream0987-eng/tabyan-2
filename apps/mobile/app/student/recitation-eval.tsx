@@ -15,7 +15,8 @@ import { trpc } from "../../lib/trpc";
  * recitation session exactly as a microphone would feed it (same socket, server model and
  * matcher), and counts how often a correct reading is stopped. Opened as
  * /student/recitation-eval?source=http://10.0.2.2:8765 where `source` serves clips.json
- * ({ id, surah, ayah, label, seconds }) and pcm/<id>.pcm (24 kHz mono PCM16LE).
+ * ({ id, surah, ayah, label, seconds }) and pcm/<id>.pcm (24 kHz mono PCM16LE). `reveal` picks the
+ * matcher's earlyReveal (off | exact | prefix; exact by default, as the app).
  */
 interface Clip { id: string; surah: number; ayah: number; label: string; seconds?: number }
 interface Outcome { id: string; label: string; surah: number; ayah: number; mistakes: { position: number; text: string; heard: string | null }[]; heardAnything: boolean }
@@ -74,7 +75,8 @@ async function loadClipSamples(source: string, id: string) {
 
 export default function RecitationEvalScreen() {
   const { token } = useAuth();
-  const params = useLocalSearchParams<{ source?: string; from?: string; limit?: string; labels?: string }>();
+  const params = useLocalSearchParams<{ source?: string; from?: string; limit?: string; labels?: string; reveal?: string }>();
+  const reveal = params.reveal === "off" || params.reveal === "prefix" ? params.reveal : "exact";
   const source = (params.source ?? "http://10.0.2.2:8765").replace(/\/+$/, "");
   const clipsQuery = useQuery({
     queryKey: ["recitation-eval-clips", source],
@@ -141,7 +143,7 @@ export default function RecitationEvalScreen() {
         // The whole Quran's words are known before reading, as in the app once it has opened.
         await loadSearchIndex();
         const samples = await loadClipSamples(source, clip.id);
-        const matcher = new NativeQuranLiveMatcher(words);
+        const matcher = new NativeQuranLiveMatcher(words, { earlyReveal: reveal });
         matcher.setStartPosition({ verseKey: `${clip.surah}:${clip.ayah}` });
         let heardAnything = false;
         let ended: () => void = () => undefined;
@@ -187,7 +189,7 @@ export default function RecitationEvalScreen() {
       }
     })();
     return () => { live = false; void controller?.dispose(); };
-  }, [token, clip, words, source]);
+  }, [token, clip, words, source, reveal]);
 
   if (!__DEV__) return <Redirect href="/student/home" />;
   const correct = outcomes.filter((outcome) => outcome.label === "correct");

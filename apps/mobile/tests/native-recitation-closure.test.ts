@@ -55,13 +55,15 @@ async function rig(options: { flush?: () => Promise<void>; timeout?: number; tai
   return { controller, socket, cues, matches };
 }
 
-test("Native assembles per-item deltas, does not commit partials, and rejects final/delta replay", async () => {
+test("Native assembles per-item deltas, shows exact next words from partials without committing them, and rejects final/delta replay", async () => {
   const r = await rig();
   r.socket.receive({ t: "transcript", itemId: "a", eventId: "e1", text: "بسم", textIsDelta: true });
   r.socket.receive({ t: "transcript", itemId: "a", eventId: "e2", text: " الله", textIsDelta: true });
   r.socket.receive({ t: "transcript", itemId: "a", eventId: "e2", text: " الله", textIsDelta: true });
   assert.equal(r.matches.length, 2);
+  // The words heard exactly as written show as read while they are said; only the final commits them.
   assert.equal(r.matches.at(-1)?.progressionWords, 0);
+  assert.equal(r.matches.at(-1)?.wordFeedback.get("1:1:1"), "correct");
   r.socket.receive({ t: "transcript", itemId: "a", text: "بسم الله", isFinal: true });
   assert.equal(r.matches.at(-1)?.progressionWords, 2);
   r.socket.receive({ t: "transcript", itemId: "a", text: "بسم الله", isFinal: true });

@@ -19,7 +19,7 @@ import {
   type NativeRecitationState,
   type NativeRecitationSummary,
 } from "../../lib/recitation/native-recitation";
-import { ensurePageFont, loadMushafPage, loadRangeWords, loadSearchIndex } from "../../lib/mushaf/mushaf-assets";
+import { ensurePageFont, loadMushafPage, loadRangeWords, loadSearchIndex, prefetchPageFonts, rangePages } from "../../lib/mushaf/mushaf-assets";
 import { AnywhereRecitationMatcher, type RecitationLocation } from "../../lib/recitation/recitation-anywhere";
 import { type MushafHideMode } from "../../components/mushaf/mushaf-page";
 import { trpc } from "../../lib/trpc";
@@ -115,6 +115,9 @@ export default function NativeRecitationScreen() {
   }, []);
   const [soundsEnabled, setSoundsEnabled] = useState(true);
   const [hideMode, setHideMode] = useState<MushafHideMode>("progressive_reveal");
+  /** Hidden modes: show the next word from its first letters (review mode always does). */
+  const [revealFromStart, setRevealFromStart] = useState(false);
+  const earlyReveal = hideMode === "visible_review" || revealFromStart ? "prefix" as const : "exact" as const;
   // Educational session: the teacher's assignment fixes the range and display mode.
   const [assignment, setAssignment] = useState<AssignmentRow["assignment"] | null>(null);
   const [submitState, setSubmitState] = useState<SubmitState>("idle");
@@ -227,6 +230,8 @@ export default function NativeRecitationScreen() {
     queryKey: ["mushaf-page", currentPage],
     queryFn: async () => {
       const [data] = await Promise.all([loadMushafPage(currentPage!), ensurePageFont(currentPage!)]);
+      // With the reader's page shown, the rest of the range warms in the background.
+      if (surahId && startAyah && endAyah) prefetchPageFonts(rangePages(surahId, startAyah, endAyah, endSurah ?? surahId));
       return data;
     },
     enabled: currentPage !== undefined && (rangeHasCoverage || anywhereMode),
@@ -244,14 +249,14 @@ export default function NativeRecitationScreen() {
   useEffect(() => {
     const anywhere = anywhereRef.current;
     if (!anywhereMode || !anywhere || !located || matcherRef.current || !following || wordsQuery.isPlaceholderData) return;
-    const matcher = new NativeQuranLiveMatcher(canonicalWords);
+    const matcher = new NativeQuranLiveMatcher(canonicalWords, { earlyReveal });
     if (!matcher.setStartPosition({ verseKey: located.verseKey, wordPosition: located.position })) return;
     matcherRef.current = matcher;
     attachedRef.current = { first: `${canonicalWords[0]?.verseKey}:${canonicalWords[0]?.position}`, count: canonicalWords.length };
     const result = anywhere.attach(matcher);
     for (const change of result.changedWordStates) controllerRef.current?.observeWordState(change.key, change.state, true);
     setMatch(result);
-  }, [anywhereMode, located, following, canonicalWords, wordsQuery.isPlaceholderData]);
+  }, [anywhereMode, located, following, canonicalWords, wordsQuery.isPlaceholderData, earlyReveal]);
 
   // Anywhere: only the pages around the place are loaded at first, so it opens at once; the
   // next pages are loaded while the reader nears the end of those, and handed to the matcher.
@@ -386,6 +391,8 @@ export default function NativeRecitationScreen() {
       sessionId = session.sessionId;
       // The server applies the display mode the teacher chose.
       if (session.hideMode) setHideMode(session.hideMode);
+      // The mode the server keeps for the session decides, not the one this render had.
+      const sessionReveal = (session.hideMode ?? hideMode) === "visible_review" || revealFromStart ? "prefix" as const : "exact" as const;
       if (!mountedRef.current) {
         await cancelMutationRef.current.mutateAsync({ sessionId }).catch(() => undefined);
         return;
@@ -410,7 +417,7 @@ export default function NativeRecitationScreen() {
         anywhereRef.current = anywhere;
         matcher = anywhere;
       } else {
-        const rangeMatcher = new NativeQuranLiveMatcher(canonicalWords);
+        const rangeMatcher = new NativeQuranLiveMatcher(canonicalWords, { earlyReveal: sessionReveal });
         if (!rangeMatcher.setStartPosition({ verseKey: `${surahId}:${startAyah}` })) {
           throw new Error("Selected start position is not present in the loaded Quran text");
         }
@@ -783,6 +790,13 @@ export default function NativeRecitationScreen() {
         </>
       ) : null}
 
+      {phase === "setup" && hideMode !== "visible_review" ? (
+        <Button
+          label={revealFromStart ? "إظهار الكلمة من أول حروفها: مفعّل" : "إظهار الكلمة من أول حروفها: متوقف"}
+          variant="quiet"
+          onPress={() => setRevealFromStart((value) => !value)}
+        />
+      ) : null}
       <Button
         label={soundsEnabled ? "أصوات التسميع: مفعّلة" : "أصوات التسميع: مكتومة"}
         variant="quiet"

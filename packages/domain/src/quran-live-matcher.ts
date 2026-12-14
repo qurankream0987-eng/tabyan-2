@@ -90,6 +90,12 @@ export interface QuranLiveMatcherOptions {
    */
   commitPartials?: boolean;
   /**
+   * A final ending in the cut-short head of the very next word («كان» for «كانوا») reads that
+   * word now instead of waiting for its tail in the next item; the tail, if it comes, is dropped.
+   * For recognizers that cut long words short (Tilawi). Off by default.
+   */
+  commitCutHeads?: boolean;
+  /**
    * Whether a heard word is a word of the Quran (anywhere in it). A word heard close to the
    * expected one is taken as a mishearing of it, unless it is itself another Quran word
    * («الظالمين» for «الضالين»): that is a wrong word, however close.
@@ -332,6 +338,8 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
    * alike); it is read again in front of the next phrase, which tells the two apart.
    */
   private carry: string[] = [];
+  /** A word committed from its head alone: the next final may begin with the rest of it. */
+  private splitTail: { index: number; head: string } | null = null;
 
   constructor(
     private words: W[],
@@ -347,6 +355,7 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
       generalPositionFollowing: options.generalPositionFollowing ?? false,
       ignoreOptionalBasmala: options.ignoreOptionalBasmala ?? false,
       commitPartials: options.commitPartials ?? true,
+      commitCutHeads: options.commitCutHeads ?? false,
     };
     this.isAnyQuranWord = options.isQuranWord;
     for (const word of words) {
@@ -433,6 +442,7 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     this.unmatchedFinal = [];
     this.unmatchedFinalConfidences = [];
     this.carry = [];
+    this.splitTail = null;
     this.carryConfidences = [];
     this.seen.clear();
     this.revealed.clear();
@@ -506,6 +516,7 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     this.unmatchedFinal = [];
     this.unmatchedFinalConfidences = [];
     this.carry = [];
+    this.splitTail = null;
     this.carryConfidences = [];
     this.seen.clear();
     return true;
@@ -826,6 +837,7 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     this.provisional = null;
     this.provisionalIndex = -1;
     this.carry = [];
+    this.splitTail = null;
     this.carryConfidences = [];
     this.unmatchedFinal = [];
     this.unmatchedFinalConfidences = [];
@@ -845,8 +857,11 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     const lastRead = this.words[commitEnd - 1];
     if (!lastRead || end > this.words.length) return [];
     for (let index = commitEnd; index < end; index += 1) if (this.words[index].verseKey !== lastRead.verseKey) return [];
-    const recent = new Set(this.words.slice(Math.max(0, commitEnd - 3), commitEnd).map((word) => word.normalizedText));
-    if (trailing.some((op) => recent.has(op.heard))) return [];
+    const recent = this.words.slice(Math.max(0, commitEnd - 3), commitEnd).map((word) => word.normalizedText);
+    // A word just read, said again, whole or cut short («ولو كان» repeating «ولو كانوا»), is a repeat.
+    const squeeze = (text: string) => text.replace(/ا+/g, "ا");
+    if (trailing.some((op) => recent.some((word) => word === op.heard
+      || (op.heard.length >= 2 && squeeze(word).startsWith(squeeze(op.heard)))))) return [];
     // A word a little further on in the same ayah is the reader ahead, the words between cut
     // short past recognition (Al-Mujadila 22: «ال يوا من حا» then «الله» for «الآخر يوادون من
     // حاد الله»): it waits for the next phrase to place it, it is no wrong reading of the next word.
@@ -905,15 +920,68 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
    * the Mushaf has one word. The first half waits for the next item, to be placed with it.
    */
   feed(event: LiveTranscriptInput): LiveMatch<W> {
+    if (event.isFinal) event = this.withoutSplitTail(event);
     const raw = event.isFinal ? event.text.trim().split(/\s+/).filter(Boolean) : [];
     const lastTokens = raw.length ? tokens(raw[raw.length - 1]) : [];
-    if (lastTokens.length !== 1 || !this.isSplitHead(lastTokens[0], raw.length)) return this.feedEvent(event);
+    // Words a partial already committed («أو» confirmed while said) are not heads of words ahead.
+    const committedFromPartials = this.items.get(event.itemId)?.consumed ?? 0;
+    if (lastTokens.length !== 1 || committedFromPartials >= raw.length || !this.isSplitHead(lastTokens[0], raw.length)) return this.feedEvent(event);
     const confidences = event.wordConfidences?.length === raw.length ? event.wordConfidences : undefined;
     const match = this.feedEvent({ ...event, text: raw.slice(0, -1).join(" "), wordConfidences: confidences?.slice(0, -1) });
+    const head = lastTokens[0];
+    const whole = this.options.commitCutHeads && this.carry.length === 0 ? this.headOfNext(head) : null;
+    if (whole) {
+      // A recognizer that cuts long words short («كان» for «كانوا», «عشير» for «عشيرتهم») would
+      // keep the word waiting for a tail that seldom comes: the head of the very next word is
+      // that word, read now. Its tail, if the next final brings it, is dropped there.
+      const next = this.committed;
+      const own = this.feedEvent({ ...event, itemId: `${event.itemId}:head`, text: whole, wordConfidences: confidences?.slice(-1) });
+      if (this.committed > next) this.splitTail = { index: next, head };
+      return {
+        ...own,
+        stable: own.stable || match.stable,
+        committedOps: [...match.committedOps, ...own.committedOps],
+        revisitOps: [...match.revisitOps, ...own.revisitOps],
+      };
+    }
     const known = confidences && this.carryConfidences.length === this.carry.length;
     this.carry = [...this.carry, lastTokens[0]];
     this.carryConfidences = known ? [...this.carryConfidences, confidences[confidences.length - 1]] : [];
     return match;
+  }
+
+  /**
+   * The very next word, when `head` is its beginning cut short and long enough to tell it from
+   * other words (not an article or a particle alone); otherwise null.
+   */
+  private headOfNext(head: string) {
+    const word = this.words[this.committed];
+    if (!word) return null;
+    const squeeze = (text: string) => text.replace(/ا+/g, "ا");
+    if (squeeze(head).replace(/^(?:[وف]?(?:[بل]?ال|لل)|[وفبل])/, "").length < 2) return null;
+    const starts = [word.normalizedText, this.alternates[this.committed]]
+      .some((text) => !!text && text !== head && squeeze(text).startsWith(squeeze(head)));
+    return starts ? word.normalizedText : null;
+  }
+
+  /** The rest of a word committed from its head, heard at the start of the next final: not a word. */
+  private withoutSplitTail(event: LiveTranscriptInput): LiveTranscriptInput {
+    const tail = this.splitTail;
+    this.splitTail = null;
+    if (!tail) return event;
+    const raw = event.text.trim().split(/\s+/).filter(Boolean);
+    const first = raw.length ? tokens(raw[0]) : [];
+    if (first.length !== 1 || raw.length < 1) return event;
+    const token = first[0];
+    const nextWord = this.words[this.committed];
+    if (nextWord && (nextWord.normalizedText === token || this.alternates[this.committed] === token)) return event;
+    const squeeze = (text: string) => text.replace(/ا+/g, "ا");
+    const word = this.words[tail.index];
+    const completes = [word?.normalizedText, this.alternates[tail.index]].some((text) => !!text
+      && (squeeze(text).startsWith(squeeze(tail.head + token)) || (token.length <= 3 && squeeze(text).endsWith(squeeze(token)))));
+    if (!completes) return event;
+    const confidences = event.wordConfidences?.length === raw.length ? event.wordConfidences.slice(1) : undefined;
+    return { ...event, text: raw.slice(1).join(" "), wordConfidences: confidences };
   }
 
   /** Whether `token`, ending a phrase of `count` words, is the start of a word ahead and not a word itself. */
@@ -1039,6 +1107,7 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
       }
       return this.result(alignment?.confidence ?? 0, false, startedAt);
     }
+    if (!alignment) return this.result(0, false, startedAt);
 
     const wasRecovery = this.mode === "recovery";
     this.mismatchCount = 0;

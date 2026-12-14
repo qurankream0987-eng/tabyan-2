@@ -97,7 +97,30 @@ export interface NativeRecitationCallbacks {
   onMatch?: (match: NativeRecitationMatch) => void;
 }
 
+/**
+ * How soon a word shows as read:
+ * - "off": only from the final transcript, after the word is finished;
+ * - "exact": also from a partial transcript that has it exactly as written, while it is still
+ *   said. That is display only: the final transcript alone judges (a word shown early that the
+ *   final finds wrong turns into a mistake), and a final that cuts the next word short («كان»
+ *   for «كانوا») reads it at once;
+ * - "prefix": as "exact", and the pointer also moves to the next word from its first letters
+ *   («يوا» for «يوادون»), which shows a hidden word before it is said in full.
+ */
+export type EarlyReveal = "off" | "exact" | "prefix";
+
 const CONFIDENCE_THRESHOLD = 0.68;
+/** Letters a word may begin with before its stem: و ف ب ل and the article. */
+const LEADING_PARTICLES = /^(?:[وف]?(?:[بل]?ال|لل)|[وفبل])/;
+
+/** Whether `heard` is the start of `word`, long enough to tell it from other words. */
+function startsWord(heard: string, word: string) {
+  const squeeze = (text: string) => text.replace(/ا+/g, "ا");
+  const whole = squeeze(word);
+  const part = squeeze(heard);
+  if (part.length >= whole.length || !whole.startsWith(part)) return false;
+  return part.replace(LEADING_PARTICLES, "").length >= 2;
+}
 /** See RecitationEngineOptions.substitutionConfidence. */
 const SUBSTITUTION_CONFIDENCE = 0.86;
 
@@ -111,8 +134,9 @@ function tokenCount(text: string) {
 
 /**
  * Native live matcher: the shared web matcher and mistake engine behind the
- * controller's `feed(text, itemId, isFinal)` contract. Partials only move the
- * provisional pointer; words are committed and judged from final transcripts.
+ * controller's `feed(text, itemId, isFinal)` contract. Partials move the pointer and, with
+ * earlyReveal, show the next words heard exactly as read; words are committed and judged from
+ * final transcripts only.
  * Strict: a wrong or missing word stops the reader on it, and nothing after it
  * counts until it is read right or shown by a hint.
  */
@@ -124,13 +148,19 @@ export class NativeQuranLiveMatcher {
   private readingIndex = -1;
   private lastEvent = "";
   private lastResult: NativeRecitationMatch | null = null;
+  /** Words a partial heard exactly as written, shown as read until the final judges them. */
+  private readonly early = new Set<number>();
 
-  constructor(private readonly words: CanonicalQuranWord[], options: { substitutionConfidence?: number } = {}) {
+  private readonly earlyReveal: EarlyReveal;
+
+  constructor(private readonly words: CanonicalQuranWord[], options: { substitutionConfidence?: number; earlyReveal?: EarlyReveal } = {}) {
+    this.earlyReveal = options.earlyReveal ?? "exact";
     this.matcher = new QuranLiveMatcher(words, {
       generalPositionFollowing: true,
       ignoreOptionalBasmala: true,
       confidenceThreshold: CONFIDENCE_THRESHOLD,
       commitPartials: false,
+      commitCutHeads: this.earlyReveal !== "off",
       isQuranWord: isQuranVocabularyWord,
     });
     this.engine = new RecitationStateEngine({
@@ -150,6 +180,7 @@ export class NativeQuranLiveMatcher {
     if (!this.matcher.setStartPosition(position)) return false;
     this.engine.setStart(this.matcher.committedIndex());
     this.confirmedIndices.clear();
+    this.early.clear();
     this.readingIndex = this.matcher.committedIndex() - 1;
     this.lastEvent = "";
     this.lastResult = null;
@@ -189,6 +220,8 @@ export class NativeQuranLiveMatcher {
     // pointer where it is instead of snapping back to the last final.
     else if (isFinal && live.stable) this.readingIndex = committed - 1;
     else this.readingIndex = Math.max(this.readingIndex, live.provisionalIndex, committed - 1);
+    this.updateEarly(text, isFinal, committed, hold);
+    if (!isFinal && hold === null && this.earlyReveal === "prefix") this.followWordStart(text, committed);
     for (const op of [...live.committedOps, ...live.revisitOps]) {
       if (op.kind === "extra" || op.index >= committed || op.index === hold) continue;
       // A short word the recognizer dropped, taken as heard, was recited too.
@@ -234,6 +267,7 @@ export class NativeQuranLiveMatcher {
       if (!word || (level === 3 && word.verseKey !== first.verseKey)) break;
       indices.push(index);
     }
+    this.early.clear();
     this.engine.peekIndices(indices);
     // The rest of the ayah shown: the reader goes on from the next ayah. Saying the shown
     // words anyway still works (they are a repeat behind the pointer).
@@ -311,6 +345,41 @@ export class NativeQuranLiveMatcher {
     return flagged;
   }
 
+  /**
+   * The next words a partial has exactly as written, from the committed position. The last
+   * token counts only when it is long enough not to be the start of a longer word still being
+   * said («او» may become «اولئك»). Cleared by every final, which judges those words itself.
+   */
+  private updateEarly(text: string, isFinal: boolean, committed: number, hold: number | null) {
+    this.early.clear();
+    if (isFinal || hold !== null || this.earlyReveal === "off") return;
+    const squeeze = (word: string) => word.replace(/ا+/g, "ا");
+    const heard = normalizeQuranText(text).split(" ").filter(Boolean);
+    for (let k = 0; k < heard.length; k += 1) {
+      const word = this.matcher.wordAt(committed + k);
+      if (!word || squeeze(word.normalizedText) !== squeeze(heard[k])) break;
+      if (k === heard.length - 1 && heard[k].length < 3) break;
+      this.early.add(committed + k);
+    }
+    if (this.early.size) this.readingIndex = Math.max(this.readingIndex, committed + this.early.size - 1);
+  }
+
+  /**
+   * The reader has begun the next word: a partial ending in its first letters moves the pointer
+   * onto it. Not when those letters also begin the word the pointer is on (it may still be forming).
+   */
+  private followWordStart(text: string, committed: number) {
+    const heard = normalizeQuranText(text).split(" ").filter(Boolean);
+    const last = heard[heard.length - 1];
+    if (!last) return;
+    const next = Math.max(this.readingIndex + 1, committed);
+    const word = this.matcher.wordAt(next);
+    const current = this.matcher.wordAt(next - 1);
+    if (!word || !startsWord(last, word.normalizedText)) return;
+    if (current && next - 1 >= committed && (current.normalizedText === last || startsWord(last, current.normalizedText))) return;
+    this.readingIndex = next;
+  }
+
   private indexWords() {
     this.words.forEach((word, index) => this.indexByKey.set(confirmedWordKey(word), index));
   }
@@ -331,6 +400,10 @@ export class NativeQuranLiveMatcher {
       if (index === undefined) continue;
       const value = this.feedbackFor(state);
       if (value) feedback.set(key, value);
+    }
+    for (const index of this.early) {
+      const word = this.matcher.wordAt(index);
+      if (word && !feedback.has(confirmedWordKey(word))) feedback.set(confirmedWordKey(word), "correct");
     }
     return feedback;
   }
