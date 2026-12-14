@@ -56,7 +56,15 @@ export interface NativeRecitationRuntime {
   createSocket(url: string): NativeSocket;
   createRecorder(): NativeAudioRecorder;
   playCue?(cue: NativeRecitationCue): unknown;
+  /**
+   * Opens audio output (for the cues) before the microphone starts. Some phones stop feeding
+   * a recorder that was already running when an app opens audio output: it then delivers
+   * nothing but digital silence.
+   */
+  prepareAudio?(): unknown;
   disposeAudio?(): void;
+  /** Digital silence (exact zeros) from the microphone after which it is restarted. Default 1 s. */
+  deadMicrophoneSeconds?: number;
   readyTimeoutMs?: number;
   finalTimeoutMs?: number;
   keepaliveIntervalMs?: number;
@@ -78,6 +86,8 @@ export interface NativeMatcherLike {
 const SOCKET_OPEN = 1;
 /** Audio captured before the provider is ready is kept up to this long. */
 const MAX_PENDING_AUDIO_SECONDS = 20;
+/** Microphone restarts per session after digital silence; a phone that keeps cutting it off is not fought forever. */
+const MAX_RECORDER_RESTARTS = 5;
 /** Audio sent but not yet decoded into a final transcript, kept to send again after a drop. */
 const MAX_UNCONFIRMED_AUDIO_SECONDS = 15;
 /** Same recovery the web session uses: a broken stream can be opened again; auth and policy errors cannot. */
@@ -153,6 +163,10 @@ export class NativeRecitationControllerCore {
   private commitTimer: ReturnType<typeof setInterval> | null = null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private lastGatewayMessageAt = 0;
+  /** Seconds of unbroken digital silence from the current recorder. */
+  private silentSeconds = 0;
+  private recorderRestarts = 0;
+  private restartingRecorder = false;
   private streaming = false;
   private pendingAudio: { samples: Float32Array; sampleRate: number }[] = [];
   /** Speech-band filter then automatic gain, on mono audio at the device rate. */
@@ -215,6 +229,8 @@ export class NativeRecitationControllerCore {
       if (!(await this.runtime.requestMicrophonePermission())) {
         throw new Error("Microphone permission was not granted");
       }
+      if (this.closed) throw new Error("Recitation session was stopped");
+      await this.prepareAudioOutput();
       if (this.closed) throw new Error("Recitation session was stopped");
       // Capture starts with the connection so the first words, spoken while
       // the provider is still connecting, are buffered instead of lost.
@@ -429,6 +445,56 @@ export class NativeRecitationControllerCore {
     }
   }
 
+  /** Bounded: a cue output that fails or hangs must not hold up the session. */
+  private async prepareAudioOutput() {
+    if (!this.runtime.prepareAudio) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.resolve(this.runtime.prepareAudio()).then(() => {}, () => {}),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, 500); }),
+      ]);
+    } catch { /* Cues are optional. */ }
+    finally { clearTimeout(timer); }
+  }
+
+  /**
+   * A live microphone always carries some noise; exact zeros mean the system has stopped feeding
+   * this recorder (another capture or audio output took the input). The reader would otherwise
+   * recite into silence with the screen stuck, so the recorder is started again.
+   */
+  private watchForDeadMicrophone(recorder: NativeAudioRecorder, channels: Float32Array[], sampleRate: number) {
+    if (this.recorder !== recorder || !this.streaming || this.paused || this.restartingRecorder) return;
+    const silent = channels.every((channel) => {
+      for (let index = 0; index < channel.length; index += 1) if (channel[index] !== 0) return false;
+      return true;
+    });
+    if (!silent) {
+      this.silentSeconds = 0;
+      return;
+    }
+    this.silentSeconds += (channels[0]?.length ?? 0) / (sampleRate || 24_000);
+    if (this.silentSeconds + 1e-6 < (this.runtime.deadMicrophoneSeconds ?? 1) || this.recorderRestarts >= MAX_RECORDER_RESTARTS) return;
+    void this.restartRecorder();
+  }
+
+  private async restartRecorder() {
+    this.restartingRecorder = true;
+    this.recorderRestarts += 1;
+    this.silentSeconds = 0;
+    try {
+      this.stopRecorder();
+      if (this.closed || this.stopping) return;
+      await this.startRecorder();
+      // The session began ending while the new recorder started.
+      if (this.stopping) this.stopRecorder();
+    } catch (error) {
+      if (!this.closed) this.fail(safeError(error));
+    } finally {
+      this.restartingRecorder = false;
+    }
+  }
+
   private async startRecorder() {
     if (this.closed) throw new Error("Recitation session was stopped");
     const recorder = this.runtime.createRecorder();
@@ -441,6 +507,7 @@ export class NativeRecitationControllerCore {
           { length: buffer.numberOfChannels },
           (_, channel) => buffer.getChannelData(channel),
         );
+        this.watchForDeadMicrophone(recorder, channels, buffer.sampleRate);
         // Mixing to mono copies the samples out of the reused native buffer.
         const mono = this.condition(resampleMono(channels, buffer.sampleRate, buffer.sampleRate), buffer.sampleRate);
         if (!this.streaming) {

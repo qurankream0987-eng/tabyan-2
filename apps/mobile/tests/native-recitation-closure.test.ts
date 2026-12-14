@@ -146,3 +146,54 @@ test("Native cue policy: possible/uncertain silent, qualified confirmation and c
   const failing = new NativeRecitationFeedback(() => Promise.reject(new Error("audio unavailable")));
   failing.ready(); await failing.complete(true);
 });
+
+test("Native restarts a microphone that delivers only digital silence, and prepares cue output before recording", async () => {
+  const socket = new Socket();
+  const order: string[] = [];
+  const recorders: { emit: (samples: Float32Array) => void; stopped: boolean }[] = [];
+  const createRecorder = (): NativeAudioRecorder => {
+    let callback: ((event: { buffer: NativeAudioBuffer }) => void) | null = null;
+    let recording = false;
+    const handle = { emit: (samples: Float32Array) => callback?.({ buffer: { numberOfChannels: 1, sampleRate: 24_000, getChannelData: () => samples } }), stopped: false };
+    recorders.push(handle);
+    order.push("record");
+    return {
+      onAudioReady: (_options, cb) => { callback = cb; return { status: "ok" }; },
+      start: async () => { recording = true; return { status: "ok" }; },
+      stop: async () => { recording = false; handle.stopped = true; },
+      clearOnAudioReady: () => { callback = null; },
+      pause: () => {}, resume: () => {}, isRecording: () => recording,
+    };
+  };
+  const controller = new NativeRecitationControllerCore(new NativeQuranLiveMatcher(words), {}, {
+    isWeb: false, requestMicrophonePermission: async () => true,
+    getWebSocketUrl: () => "wss://fake.invalid",
+    createSocket: () => socket, createRecorder,
+    prepareAudio: () => { order.push("prepare"); },
+    playCue: () => {}, finalTimeoutMs: 100,
+  });
+  const start = controller.start("fake", "fake");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  socket.onopen?.();
+  socket.receive({ t: "ready", provider: "tilawi", audioSampleRateHz: 24_000 });
+  await start;
+  assert.deepEqual(order, ["prepare", "record"]);
+
+  const speech = () => new Float32Array(2_400).map((_, i) => Math.sin(i / 5) * 0.1);
+  const silence = () => new Float32Array(2_400);
+  recorders[0].emit(speech());
+  // Real quiet (noise) never restarts; 0.9 s of exact zeros does not either.
+  for (let i = 0; i < 9; i += 1) recorders[0].emit(silence());
+  recorders[0].emit(speech());
+  for (let i = 0; i < 9; i += 1) recorders[0].emit(silence());
+  assert.equal(recorders.length, 1);
+  // A full second of exact zeros: the system stopped feeding it, so it is restarted.
+  recorders[0].emit(silence());
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(recorders.length, 2);
+  assert.equal(recorders[0].stopped, true);
+  const sentBefore = socket.sent.length;
+  recorders[1].emit(speech());
+  assert.ok(socket.sent.length > sentBefore, "audio from the new recorder is streamed");
+  await controller.dispose();
+});

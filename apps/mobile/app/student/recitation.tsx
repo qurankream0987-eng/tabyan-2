@@ -117,7 +117,9 @@ export default function NativeRecitationScreen() {
   const [hideMode, setHideMode] = useState<MushafHideMode>("progressive_reveal");
   /** Hidden modes: show the next word from its first letters (review mode always does). */
   const [revealFromStart, setRevealFromStart] = useState(false);
-  const earlyReveal = hideMode === "visible_review" || revealFromStart ? "prefix" as const : "exact" as const;
+  // Visible text: words light up as they are heard. Hidden modes show a word only once the
+  // recognizer has confirmed it in full, so the next word is never given away.
+  const earlyReveal = hideMode === "visible_review" || revealFromStart ? "prefix" as const : "final" as const;
   // Educational session: the teacher's assignment fixes the range and display mode.
   const [assignment, setAssignment] = useState<AssignmentRow["assignment"] | null>(null);
   const [submitState, setSubmitState] = useState<SubmitState>("idle");
@@ -392,7 +394,7 @@ export default function NativeRecitationScreen() {
       // The server applies the display mode the teacher chose.
       if (session.hideMode) setHideMode(session.hideMode);
       // The mode the server keeps for the session decides, not the one this render had.
-      const sessionReveal = (session.hideMode ?? hideMode) === "visible_review" || revealFromStart ? "prefix" as const : "exact" as const;
+      const sessionReveal = (session.hideMode ?? hideMode) === "visible_review" || revealFromStart ? "prefix" as const : "final" as const;
       if (!mountedRef.current) {
         await cancelMutationRef.current.mutateAsync({ sessionId }).catch(() => undefined);
         return;

@@ -230,6 +230,17 @@ test("Prefix reveal moves the pointer onto the next word from its first letters"
   assert.equal(matcher.feed("الرح", "item-2", false).readingWords, 3);
 });
 
+test("Final reveal (hidden modes) shows a word only once a final confirms it, never from a partial", () => {
+  const matcher = new NativeQuranLiveMatcher(canonicalWords, { earlyReveal: "final" });
+  matcher.feed("بسم الله", "item-1", true);
+  // The next word half said, then said in full in a partial: still hidden.
+  assert.equal(matcher.feed("الر", "item-2", false).readingWords, 2);
+  const partial = matcher.feed("الرحمن", "item-2", false);
+  assert.equal(partial.readingWords, 2);
+  assert.equal(partial.wordFeedback.has("1:1:3"), false);
+  assert.equal(matcher.feed("الرحمن", "item-2", true).readingWords, 3);
+});
+
 test("Native matcher with earlyReveal off lists confirmed word positions from final alignments only", () => {
   const matcher = new NativeQuranLiveMatcher(canonicalWords, { earlyReveal: "off" });
   const partial = matcher.feed("بسم الله", "item-1", false);

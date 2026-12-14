@@ -48,6 +48,7 @@ export class NativeRecitationController extends NativeRecitationControllerCore {
       createSocket: (url) => new WebSocket(url) as unknown as NativeSocket,
       createRecorder: () => new AudioRecorder() as unknown as NativeAudioRecorder,
       playCue: (cue) => cues.play(cue),
+      prepareAudio: () => cues.prepare(),
       disposeAudio: () => cues.dispose(),
       ...runtime,
     });

@@ -99,7 +99,11 @@ export interface NativeRecitationCallbacks {
 
 /**
  * How soon a word shows as read:
- * - "off": only from the final transcript, after the word is finished;
+ * - "final": only once a final transcript confirms it, and the pointer stays on the last confirmed
+ *   word instead of following partials, so a hidden word never shows before it is said in full.
+ *   For hidden modes, where showing a word early gives the answer away;
+ * - "off": only from the final transcript, after the word is finished; the pointer still
+ *   follows partials;
  * - "exact": also from a partial transcript that has it exactly as written, while it is still
  *   said. That is display only: the final transcript alone judges (a word shown early that the
  *   final finds wrong turns into a mistake), and a final that cuts the next word short («كان»
@@ -107,7 +111,7 @@ export interface NativeRecitationCallbacks {
  * - "prefix": as "exact", and the pointer also moves to the next word from its first letters
  *   («يوا» for «يوادون»), which shows a hidden word before it is said in full.
  */
-export type EarlyReveal = "off" | "exact" | "prefix";
+export type EarlyReveal = "final" | "off" | "exact" | "prefix";
 
 const CONFIDENCE_THRESHOLD = 0.68;
 /** Letters a word may begin with before its stem: و ف ب ل and the article. */
@@ -160,7 +164,7 @@ export class NativeQuranLiveMatcher {
       ignoreOptionalBasmala: true,
       confidenceThreshold: CONFIDENCE_THRESHOLD,
       commitPartials: false,
-      commitCutHeads: this.earlyReveal !== "off",
+      commitCutHeads: this.earlyReveal === "exact" || this.earlyReveal === "prefix",
       isQuranWord: isQuranVocabularyWord,
     });
     this.engine = new RecitationStateEngine({
@@ -216,6 +220,7 @@ export class NativeQuranLiveMatcher {
     const committed = this.matcher.committedIndex();
     const hold = this.engine.strictHoldAt;
     if (hold !== null) this.readingIndex = hold - 1;
+    else if (this.earlyReveal === "final") this.readingIndex = committed - 1;
     // A partial that does not align (a half-heard word, noise) keeps the
     // pointer where it is instead of snapping back to the last final.
     else if (isFinal && live.stable) this.readingIndex = committed - 1;
@@ -352,7 +357,7 @@ export class NativeQuranLiveMatcher {
    */
   private updateEarly(text: string, isFinal: boolean, committed: number, hold: number | null) {
     this.early.clear();
-    if (isFinal || hold !== null || this.earlyReveal === "off") return;
+    if (isFinal || hold !== null || this.earlyReveal === "off" || this.earlyReveal === "final") return;
     const squeeze = (word: string) => word.replace(/ا+/g, "ا");
     const heard = normalizeQuranText(text).split(" ").filter(Boolean);
     for (let k = 0; k < heard.length; k += 1) {

@@ -11,6 +11,18 @@ export class NativeRecitationCuePlayer {
     void storage.getRecitationCuesEnabled();
   }
 
+  /**
+   * Opens the output before the microphone starts: on some phones, opening audio output while a
+   * recorder runs leaves that recorder with nothing but silence.
+   */
+  async prepare() {
+    if (!(await storage.getRecitationCuesEnabled())) return;
+    try {
+      const context = this.context ??= new AudioContext();
+      if (context.state === "suspended") await context.resume();
+    } catch { /* Audio failure must not affect recitation. */ }
+  }
+
   async play(cue: NativeRecitationCue) {
     // The account settings toggle («أصوات التنبيه أثناء التسميع») silences every cue.
     if (!(await storage.getRecitationCuesEnabled())) return;
