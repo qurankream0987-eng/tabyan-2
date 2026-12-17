@@ -73,7 +73,6 @@ export function LiveRecitationScreen({
   const reconnecting = phase === "reconnecting";
   const live = listening || phase === "paused" || reconnecting;
   const elapsed = useElapsedSeconds(listening);
-  const counts = feedbackCounts(match);
   // Edge to edge on a phone; on a wide screen the paper stays no squatter than 1.3× the print.
   const paperWidth = Math.min(size.width, size.height * PAGE_ASPECT * 1.3);
   const reading = match?.reading ?? null;
@@ -89,8 +88,8 @@ export function LiveRecitationScreen({
     if (page?.p === ready) setShown(page);
   }, [page]);
   const turn = usePageTurn(shown?.p, size.width);
-  // A mistake on the page is where the reader is stopped: nothing counts until it is read right.
-  const stopped = counts.mistakes > 0;
+  // Only while the reader is held on it: a mistake he went on past stays red without a message.
+  const stopped = match?.stopped ?? false;
   const status = phase === "preparing" ? "تجهيز الميكروفون…"
     : phase === "reconnecting" ? "انقطع الاتصال — جارٍ إعادة المحاولة…"
     : phase === "ending" ? "جارٍ إنهاء الجلسة…"
@@ -232,15 +231,6 @@ function useElapsedSeconds(running: boolean) {
     return () => clearInterval(timer);
   }, [running]);
   return elapsed;
-}
-
-function feedbackCounts(match: NativeRecitationMatch | null) {
-  const counts = { mistakes: 0, corrected: 0 };
-  for (const feedback of match?.wordFeedback.values() ?? []) {
-    if (feedback === "mistake") counts.mistakes += 1;
-    else if (feedback === "corrected") counts.corrected += 1;
-  }
-  return counts;
 }
 
 const styles = StyleSheet.create({

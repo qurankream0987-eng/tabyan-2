@@ -93,7 +93,7 @@ describe("reciting from anywhere", () => {
     expect(other.map((l) => l.verseKey)).toEqual(["1:2"]);
   });
 
-  it("reading somewhere else for a while moves the reader there", () => {
+  it("reading somewhere else before settling at the place found moves the reader there", () => {
     const located: RecitationLocation[] = [];
     const anywhere = new AnywhereRecitationMatcher(index, (location) => located.push(location));
     anywhere.feed("قل اوحي الي انه استمع نفر من الجن", "a", true);
@@ -103,6 +103,20 @@ describe("reciting from anywhere", () => {
     anywhere.feed("الله لا اله الا هو الحي القيوم", "b", true);
     anywhere.feed("لا تاخذه سنة ولا نوم له ما في السماوات", "c", true);
     expect(located.map((l) => l.verseKey)).toEqual(["72:1", "2:255"]);
+  });
+
+  it("a reader settled at a place who jumps to another ayah is not followed there", () => {
+    const located: RecitationLocation[] = [];
+    const anywhere = new AnywhereRecitationMatcher(index, (location) => located.push(location));
+    anywhere.feed("قل اوحي الي انه استمع نفر من الجن", "a", true);
+    const matcher = new NativeQuranLiveMatcher(surahFrom(72, 1));
+    matcher.setStartPosition({ verseKey: "72:1", wordPosition: 1 });
+    anywhere.attach(matcher);
+    const before = anywhere.feed("فقالوا انا سمعنا قرانا عجبا", "b", true);
+    anywhere.feed("الله لا اله الا هو الحي القيوم", "c", true);
+    const after = anywhere.feed("لا تاخذه سنة ولا نوم له ما في السماوات", "d", true);
+    expect(located.map((l) => l.verseKey)).toEqual(["72:1"]);
+    expect(after.readingWords).toBe(before.readingWords);
   });
 
   it("a reader stumbling or misheard in Maryam stays in Maryam", () => {

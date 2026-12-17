@@ -1,4 +1,5 @@
 import {
+  heardTokens,
   QuranLiveMatcher,
   type CanonicalQuranWord,
   type LiveMatch,
@@ -49,6 +50,8 @@ export interface NativeRecitationMatch {
   wordFeedback: ReadonlyMap<string, NativeWordFeedback>;
   /** Engine states that changed in this event (for mistake/correction cues). */
   changedWordStates: readonly NativeWordStateChange[];
+  /** The reader is stopped on a mistake now; one he went on past stays marked without stopping him. */
+  stopped: boolean;
   confidence: number;
   stable: boolean;
   progressionWords: number;
@@ -99,6 +102,9 @@ export interface NativeRecitationCallbacks {
 
 /**
  * How soon a word shows as read:
+ * - "whole": as soon as a partial transcript has it whole, exactly as written (never from its first
+ *   letters, never a word cut short), and the pointer does not follow partials. For hidden modes:
+ *   a word shows only once it has been said in full, without waiting for the final;
  * - "final": only once a final transcript confirms it, and the pointer stays on the last confirmed
  *   word instead of following partials, so a hidden word never shows before it is said in full.
  *   For hidden modes, where showing a word early gives the answer away;
@@ -111,7 +117,7 @@ export interface NativeRecitationCallbacks {
  * - "prefix": as "exact", and the pointer also moves to the next word from its first letters
  *   («يوا» for «يوادون»), which shows a hidden word before it is said in full.
  */
-export type EarlyReveal = "final" | "off" | "exact" | "prefix";
+export type EarlyReveal = "whole" | "final" | "off" | "exact" | "prefix";
 
 const CONFIDENCE_THRESHOLD = 0.68;
 /** Letters a word may begin with before its stem: و ف ب ل and the article. */
@@ -125,6 +131,8 @@ function startsWord(heard: string, word: string) {
   if (part.length >= whole.length || !whole.startsWith(part)) return false;
   return part.replace(LEADING_PARTICLES, "").length >= 2;
 }
+/** Words kept from what was said since the last word taken. */
+const MAX_SINCE_PROGRESS = 80;
 /** See RecitationEngineOptions.substitutionConfidence. */
 const SUBSTITUTION_CONFIDENCE = 0.86;
 
@@ -141,9 +149,18 @@ function tokenCount(text: string) {
  * controller's `feed(text, itemId, isFinal)` contract. Partials move the pointer and, with
  * earlyReveal, show the next words heard exactly as read; words are committed and judged from
  * final transcripts only.
- * Strict: a wrong or missing word stops the reader on it, and nothing after it
- * counts until it is read right or shown by a hint.
+ * Strict: a wrong or missing word stops the reader on it until it is read right, shown by a
+ * hint, or he goes on with the next four words right (it stays a mistake). A reader who jumps
+ * to another ayah stays stopped.
  */
+/**
+ * A word with the letters a recognizer spells either way taken out: the hamza and its seat,
+ * alif, ta marbuta as ha, alif maqsura as ya. Two words with one skeleton are one word read.
+ */
+function spellingSkeleton(word: string) {
+  return word.replace(/[ؤ]/g, "و").replace(/[ئى]/g, "ي").replace(/ة/g, "ه").replace(/[اأإآٱءٰ]/g, "");
+}
+
 export class NativeQuranLiveMatcher {
   private readonly matcher: QuranLiveMatcher;
   private readonly engine: RecitationStateEngine;
@@ -154,6 +171,14 @@ export class NativeQuranLiveMatcher {
   private lastResult: NativeRecitationMatch | null = null;
   /** Words a partial heard exactly as written, shown as read until the final judges them. */
   private readonly early = new Set<number>();
+
+  /**
+   * What was heard since the last word taken: once the reader is stopped, whether he went on past
+   * the stop. Words wait here before the stop too, since it may only be known some finals later.
+   */
+  private sinceProgress: string[] = [];
+  /** How many of them, at the start, are words taken (said in the same breath as what followed). */
+  private taken = 0;
 
   private readonly earlyReveal: EarlyReveal;
 
@@ -185,6 +210,8 @@ export class NativeQuranLiveMatcher {
     this.engine.setStart(this.matcher.committedIndex());
     this.confirmedIndices.clear();
     this.early.clear();
+    this.sinceProgress = [];
+    this.taken = 0;
     this.readingIndex = this.matcher.committedIndex() - 1;
     this.lastEvent = "";
     this.lastResult = null;
@@ -213,27 +240,31 @@ export class NativeQuranLiveMatcher {
     }
     this.lastEvent = eventKey;
     const committedBefore = this.matcher.committedIndex();
-    const live = this.matcher.feed({ text, itemId, isFinal, wordConfidences });
-    const update = this.engine.apply(live);
-    // Stopped on a mistake: the matcher goes back to it, and words said past it are not taken.
-    if (update.rewindTo !== null) this.matcher.rewindTo(update.rewindTo);
+    const steps = [this.step(text, itemId, isFinal, wordConfidences)];
+    if (isFinal) this.goOn(text, itemId, committedBefore, steps);
+    const live = steps[steps.length - 1].live;
+    const changed = new Set(steps.flatMap((step) => step.changed));
     const committed = this.matcher.committedIndex();
     const hold = this.engine.strictHoldAt;
     if (hold !== null) this.readingIndex = hold - 1;
     else if (this.earlyReveal === "final") this.readingIndex = committed - 1;
+    // A word a partial had whole stays shown while the recognizer revises its guess or the
+    // final has not taken it yet: only a stop on a mistake (the hold above) takes it back.
+    // Snapping back to the last final made words, and at a page end the page, blink.
+    else if (this.earlyReveal === "whole") this.readingIndex = Math.max(this.readingIndex, committed - 1);
     // A partial that does not align (a half-heard word, noise) keeps the
     // pointer where it is instead of snapping back to the last final.
     else if (isFinal && live.stable) this.readingIndex = committed - 1;
     else this.readingIndex = Math.max(this.readingIndex, live.provisionalIndex, committed - 1);
     this.updateEarly(text, isFinal, committed, hold);
     if (!isFinal && hold === null && this.earlyReveal === "prefix") this.followWordStart(text, committed);
-    for (const op of [...live.committedOps, ...live.revisitOps]) {
+    for (const op of steps.flatMap((step) => [...step.live.committedOps, ...step.live.revisitOps])) {
       if (op.kind === "extra" || op.index >= committed || op.index === hold) continue;
       // A short word the recognizer dropped, taken as heard, was recited too.
       if (op.kind !== "skip" || this.engine.stateAt(op.index) === "CORRECT") this.confirmedIndices.add(op.index);
     }
     const changedWordStates: NativeWordStateChange[] = [];
-    for (const index of update.changed) {
+    for (const index of changed) {
       const word = this.matcher.wordAt(index);
       if (word) changedWordStates.push({ key: confirmedWordKey(word), state: this.engine.stateAt(index) });
     }
@@ -245,6 +276,7 @@ export class NativeQuranLiveMatcher {
       confirmedWordKeys: this.confirmedKeys(),
       wordFeedback: this.wordFeedback(),
       changedWordStates,
+      stopped: hold !== null,
       confidence: live.confidence,
       stable: live.stable,
       progressionWords: this.confirmedIndices.size,
@@ -252,6 +284,67 @@ export class NativeQuranLiveMatcher {
       diagnostics: this.diagnostics(live, text, committedBefore),
     };
     return this.lastResult;
+  }
+
+  /** One transcript through the matcher and the engine. */
+  private step(text: string, itemId: string, isFinal: boolean, wordConfidences?: number[]): { live: LiveMatch; changed: number[] } {
+    const live = this.matcher.feed({ text, itemId, isFinal, wordConfidences });
+    const update = this.engine.apply(live);
+    // Stopped on a mistake: the matcher goes back to it, and words said past it are not taken.
+    if (update.rewindTo !== null) this.matcher.rewindTo(update.rewindTo);
+    return { live, changed: update.changed };
+  }
+
+  /**
+   * A reader stopped on a word who goes on reading right after it is followed again, the word
+   * left a mistake. What he said after those words is then judged as usual, so it may stop him again.
+   */
+  private goOn(text: string, itemId: string, committedBefore: number, steps: { live: LiveMatch; changed: number[] }[]) {
+    let from = committedBefore;
+    let said = heardTokens(text);
+    for (let round = 1; ; round += 1) {
+      const progress = this.matcher.committedIndex() - from;
+      let heard = [...this.sinceProgress, ...said];
+      // Words taken are the first of those waiting: a final may place the ones before it as well.
+      if (progress !== 0) {
+        heard = heard.slice(this.taken);
+        this.taken = Math.min(heard.length, Math.max(0, progress));
+      }
+      if (heard.length > MAX_SINCE_PROGRESS) {
+        this.taken = Math.max(0, this.taken - (heard.length - MAX_SINCE_PROGRESS));
+        heard = heard.slice(-MAX_SINCE_PROGRESS);
+      }
+      this.sinceProgress = heard;
+      const stop = this.engine.strictHoldAt;
+      if (stop === null) return;
+      const mistake = this.engine.mistakeAt(stop);
+      const continuation = this.matcher.continuationAfter(stop, heard, mistake?.kind === "WRONG_WORD", this.taken);
+      if (!continuation) return;
+      this.sinceProgress = [];
+      this.taken = 0;
+      const changed = this.engine.continuePast(continuation);
+      this.matcher.advanceTo(continuation.next);
+      for (const index of continuation.read) this.confirmedIndices.add(index);
+      const last = steps[steps.length - 1];
+      steps.push({
+        changed,
+        live: {
+          ...last.live,
+          current: this.matcher.wordAt(continuation.next - 1),
+          committedIndex: continuation.next,
+          provisionalIndex: -1,
+          committedOps: [],
+          revisitOps: [],
+          confidence: 1,
+          stable: true,
+          mode: "tracking",
+        },
+      });
+      said = heard.slice(continuation.consumed);
+      if (!said.length) return;
+      from = continuation.next;
+      steps.push(this.step(said.join(" "), `${itemId}+${round}`, true));
+    }
   }
 
   /**
@@ -291,6 +384,7 @@ export class NativeQuranLiveMatcher {
       revealedWords: this.matcher.revealedSnapshot(),
       wordFeedback: this.wordFeedback(),
       changedWordStates: [],
+      stopped: this.engine.strictHoldAt !== null,
       stable: false,
     };
     return this.lastResult;
@@ -358,15 +452,25 @@ export class NativeQuranLiveMatcher {
   private updateEarly(text: string, isFinal: boolean, committed: number, hold: number | null) {
     this.early.clear();
     if (isFinal || hold !== null || this.earlyReveal === "off" || this.earlyReveal === "final") return;
-    const squeeze = (word: string) => word.replace(/ا+/g, "ا");
+    // "whole" takes a word the recognizer spells another way; the others need its letters as written.
+    const squeeze = this.earlyReveal === "whole" ? spellingSkeleton : (word: string) => word.replace(/ا+/g, "ا");
     const heard = normalizeQuranText(text).split(" ").filter(Boolean);
     for (let k = 0; k < heard.length; k += 1) {
       const word = this.matcher.wordAt(committed + k);
-      if (!word || squeeze(word.normalizedText) !== squeeze(heard[k])) break;
-      if (k === heard.length - 1 && heard[k].length < 3) break;
+      if (!word) break;
+      const full = squeeze(word.normalizedText);
+      const said = squeeze(heard[k]);
+      if (!said || (k < heard.length - 1 ? said !== full : !this.lastWordHeard(said, full))) break;
       this.early.add(committed + k);
     }
     if (this.early.size) this.readingIndex = Math.max(this.readingIndex, committed + this.early.size - 1);
+  }
+
+  /** The last token of a partial is its whole word, and not one that may still be growing. */
+  private lastWordHeard(said: string, full: string) {
+    if (!said || said !== full) return false;
+    // «او» may still become «اولئك»; "whole" shows a short word once heard (its final judges it).
+    return said.length >= 3 || this.earlyReveal === "whole";
   }
 
   /**
@@ -439,6 +543,7 @@ export class NativeQuranLiveMatcher {
       confirmedWordKeys: this.confirmedKeys(),
       wordFeedback: this.wordFeedback(),
       changedWordStates: [],
+      stopped: this.engine.strictHoldAt !== null,
       confidence: 0,
       stable: false,
       progressionWords: this.confirmedIndices.size,

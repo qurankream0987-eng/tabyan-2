@@ -520,6 +520,28 @@ export class RecitationStateEngine {
     if (this.holdAt !== null && indices.includes(this.holdAt)) this.holdAt = null;
   }
 
+  /**
+   * Strict: the reader went on from the word he was stopped on, reading what follows it right.
+   * The stop ends and the word stays a mistake (until he reads it again); words lost with it
+   * are mistakes too, and the words he read count.
+   */
+  continuePast(continuation: { read: readonly number[]; missed: readonly number[]; next: number }): number[] {
+    if (this.holdAt === null) return [];
+    const changed = new Set<number>();
+    this.holdAt = null;
+    for (const index of continuation.missed) {
+      this.openError(index, "OMISSION", "HIGH", changed);
+      const record = this.errors.get(index);
+      if (record?.event.status !== "possible") continue;
+      record.event.status = "confirmed";
+      this.setState(index, "CONFIRMED_ERROR", changed);
+    }
+    for (const index of continuation.read) this.resolveMatch(index, changed);
+    this.committedIndex = continuation.next;
+    this.provisionalIndex = -1;
+    return [...changed];
+  }
+
   /** A single short word missing between words heard: more likely unheard than left out. */
   private isDroppedShortWord(index: number, ops: AlignmentOp[]) {
     const text = this.options.wordAt(index)?.normalizedText;

@@ -8,7 +8,8 @@ import type { SearchRow } from "@workspace/tabyan-domain/quran-search";
 
 // Whole recitations through the shared matcher and mistake engine, fed the way the
 // recognizer sends them: growing partials, then a final per phrase. The reader is stopped
-// on every wrong or missing word until it is read right; nothing is ever skipped.
+// on every wrong or missing word until it is read right or he goes on with the next four words
+// right (it stays a mistake); an ayah jumped to is never followed.
 const PAGES = join(__dirname, "../../web/public/mushaf/v1/quran-words/pages");
 const corpus: CanonicalQuranWord[] = [];
 for (let page = 1; page <= 604; page += 1) {
@@ -75,6 +76,35 @@ describe("recitation mistakes", () => {
     expect(wordsOf(summary)).toBe(ayahKeys(67, 1).length);
   });
 
+  it("a wrong word then a jump over the next ayah stays stopped, until the ayah due is read", () => {
+    const wrong = ayah(67, 2).split(" ").map((word, at, all) => (at === all.length - 1 ? "الحكيم" : word)).join(" ");
+    const jumped = recite(range(67, 1, 6), [ayah(67, 1), wrong, ayah(67, 4), ayah(67, 5)]);
+    expect(jumped.reading?.verseKey).toBe("67:2");
+    expect(jumped.flagged.size).toBe(1);
+    const wentOn = recite(range(67, 1, 6), [ayah(67, 1), wrong, ayah(67, 4), ayah(67, 3), ayah(67, 4), ayah(67, 5)]);
+    expect(wentOn.reading?.verseKey).toBe("67:5");
+    expect(wentOn.flagged.size).toBe(1);
+  });
+
+  it("a short ayah left out whole is a jump, not going on", () => {
+    // «الله الصمد» left out: the two words are an ayah, so its neighbours read right do not release it.
+    const jumped = recite(range(112, 1, 4), [ayah(112, 1), ayah(112, 3), ayah(112, 4)]);
+    expect(jumped.flagged.get("112:2:1")).toBe("mistake");
+    expect(jumped.reading?.verseKey).toBe("112:1");
+  });
+
+  it("a stretch the recognizer garbled does not stop a reader who goes on; leaving the ayah does", () => {
+    // What was made of a correct recitation of al-Baqarah 66-67, word by word.
+    const words = range(2, 65, 69);
+    const heard = "فجعلناها|مات الن|وموعظة|للمتق|تفسير|سرر|سور محمد|موسى|لقومه|إن|الله|يأمركم|أن|تذبحوا|بقرة".split("|");
+    const garbled = recite(words, [ayah(2, 65), ...heard]);
+    expect(garbled.reading?.verseKey).toBe("2:67");
+    expect(garbled.flagged.size).toBeGreaterThan(0);
+    // The rest of ayah 67 left out, with nothing said in its place.
+    const left = recite(words, [ayah(2, 65), ayah(2, 66), ayahWords(2, 67).slice(0, 8).join(" "), ...ayahWords(2, 69)]);
+    expect(left.reading?.verseKey).toBe("2:67");
+  });
+
   it("repeating an ayah is not a mistake", () => {
     expect(mulk(1, 1, 2, 3).flagged.size).toBe(0);
   });
@@ -89,16 +119,20 @@ describe("recitation mistakes", () => {
     expect(summary.wordsRecited).toBe(summary.totalWords);
   });
 
-  it("a word left out stops the reader on it, though the words around it are close", () => {
+  it("a word left out is a mistake, and the reader goes on with the words after it, though the words around it are close", () => {
     // "بالغيب" then "الصلاة": «ويقيمون» was not said.
     const { summary, flagged, reading } = recite(range(2, 1, 3), ["الم ذلك الكتاب لا ريب فيه هدى للمتقين", "الذين يؤمنون بالغيب الصلاة ومما رزقناهم ينفقون"]);
     expect(flagged.get("2:3:4")).toBe("mistake");
+    expect(flagged.size).toBe(1);
     expect(reading?.verseKey).toBe("2:3");
-    expect(reading?.position).toBe(3);
-    expect(summary.wordsRecited).toBe(range(2, 1, 2).length + 3);
+    expect(reading?.position).toBe(8);
+    expect(summary.wordsRecited).toBe(summary.totalWords - 1);
+    // Three words after it are not enough.
+    const short = recite(range(2, 1, 3), ["الم ذلك الكتاب لا ريب فيه هدى للمتقين", "الذين يؤمنون بالغيب الصلاة ومما رزقناهم"]);
+    expect(short.reading?.position).toBe(3);
   });
 
-  it("Al Imran 3: «التوراة» read wrong or left out stops the reader at «وأنزل» until he says it", () => {
+  it("Al Imran 3: «التوراة» read wrong or left out is a mistake the reader may go on from or correct", () => {
     // «وأنزل التوراة والإنجيل * من قبل هدى للناس وأنزل الفرقان»
     const words = range(3, 1, 5);
     const third = ayahWords(3, 3);
@@ -109,9 +143,8 @@ describe("recitation mistakes", () => {
     for (const wrong of [withWord("الفرقان"), withWord(null)]) {
       const stopped = recite(words, [ayah(3, 1), ayah(3, 2), wrong, ayah(3, 4)]);
       expect(stopped.flagged.get(key)).toBe("mistake");
-      expect(stopped.reading?.position).toBe(at);
-      expect(ayahKeys(3, 4).some((k) => stopped.flagged.has(k))).toBe(false);
-      expect(stopped.summary.wordsRecited).toBe(ayahKeys(3, 1).length + ayahKeys(3, 2).length + at);
+      expect(stopped.flagged.size).toBe(1);
+      expect(stopped.reading?.verseKey).toBe("3:4");
 
       const corrected = recite(words, [ayah(3, 1), ayah(3, 2), wrong, third.slice(at - 1).join(" "), ayah(3, 4)]);
       expect(corrected.flagged.get(key)).toBe("corrected");
@@ -153,14 +186,14 @@ describe("recitation mistakes", () => {
     expect(summary.wordsRecited).toBe(summary.totalWords);
   });
 
-  it("a wrong word the recognizer barely heard is not a mistake; one it was sure of stops the reader", () => {
+  it("a wrong word the recognizer barely heard is not a mistake; one it was sure of is", () => {
     // Al-Mulk 2 with its third word replaced, the way a mumbled or wrongly read word arrives.
     const words = ayah(67, 2).split(" ");
     words[2] = "كلمةغريبة";
     const sure = (count: number) => Array(count).fill(0.97);
     const sureOfAll = recite(range(67, 1, 4), [ayah(67, 1), words.join(" "), ayah(67, 3), ayah(67, 4)], [sure(4), sure(words.length), sure(9), sure(15)]);
     expect([...sureOfAll.flagged.entries()]).toEqual([["67:2:3", "mistake"]]);
-    expect(sureOfAll.reading?.verseKey).toBe("67:2");
+    expect(sureOfAll.reading?.verseKey).toBe("67:4");
     const unsure = sure(words.length);
     unsure[2] = 0.3;
     const barelyHeard = recite(range(67, 1, 4), [ayah(67, 1), words.join(" "), ayah(67, 3), ayah(67, 4)], [sure(4), unsure, sure(9), sure(15)]);
@@ -179,20 +212,22 @@ describe("recitation mistakes", () => {
     expect(summary.wordsRecited).toBe(summary.totalWords);
   });
 
-  it("a wrong ayah ending that closes the next ayah stops the reader; it never jumps to that ayah", () => {
+  it("a wrong ayah ending that closes the next ayah is a mistake; it never jumps past the ayah", () => {
     // Al-Nisa 16 ends «إن الله كان توابا رحيما»; read «عليما حكيما», which closes ayah 17.
     const body = "والذان يأتيانها منكم فآذوهما فإن تابا وأصلحا فأعرضوا عنهما إن الله كان";
-    const expectStopped = (phrases: string[]) => {
-      const { flagged, reading, summary } = recite(range(4, 16, 18), phrases);
-      expect(flagged.get("4:16:13")).toBe("mistake");
-      expect(reading?.verseKey).toBe("4:16");
-      expect(reading?.position).toBe(12);
-      expect(ayahKeys(4, 17).concat(ayahKeys(4, 18)).some((key) => flagged.has(key))).toBe(false);
-      expect(summary.wordsRecited).toBe(12);
+    const stopped = recite(range(4, 16, 18), [`${body} عليما حكيما`]);
+    expect(stopped.reading?.verseKey).toBe("4:16");
+    expect(stopped.reading?.position).toBe(12);
+    const expectWentOn = (phrases: string[], to: string) => {
+      const { flagged, reading } = recite(range(4, 16, 18), phrases);
+      expect([...flagged.entries()]).toEqual([["4:16:13", "mistake"], ["4:16:14", "mistake"]]);
+      expect(reading?.verseKey).toBe(to);
     };
-    expectStopped([body, "عليما حكيما", ayah(4, 17), ayah(4, 18)]);
-    expectStopped([`${body} عليما حكيما`, ayah(4, 17), ayah(4, 18)]);
-    expectStopped([`${body} عليما حكيما ${ayah(4, 17)}`]);
+    expectWentOn([body, "عليما حكيما", ayah(4, 17), ayah(4, 18)], "4:18");
+    expectWentOn([`${body} عليما حكيما`, ayah(4, 17), ayah(4, 18)], "4:18");
+    expectWentOn([`${body} عليما حكيما ${ayah(4, 17)}`], "4:17");
+    // Jumping over ayah 17 is not going on.
+    expect(recite(range(4, 16, 18), [`${body} عليما حكيما`, ayah(4, 18)]).reading?.verseKey).toBe("4:16");
     // Read right after the stop, the reader goes on.
     const { flagged, summary } = recite(range(4, 16, 18), [`${body} عليما حكيما`, "إن الله كان توابا رحيما", ayah(4, 17), ayah(4, 18)]);
     expect(flagged.get("4:16:13")).toBe("corrected");
@@ -214,10 +249,10 @@ describe("recitation mistakes", () => {
     alone.feed(ayah(2, 11), "a", true);
     alone.feed(ayah(2, 12).split(" ").slice(0, -1).join(" "), "b", true);
     expect(alone.feed("يعلمون", "c", true).wordFeedback.get(key)).toBe("mistake");
-    // Going on without correcting it is not followed.
+    // Going on without correcting it is followed, and the word stays a mistake.
     const { flagged, reading } = recite(words, [ayah(2, 11), wrong, ayah(2, 13)]);
     expect(flagged.get(key)).toBe("mistake");
-    expect(reading?.verseKey).toBe("2:12");
+    expect(reading?.verseKey).toBe("2:13");
     expect(ayahKeys(2, 13).some((k) => flagged.has(k))).toBe(false);
     // Talk that is not recitation is not taken for the word.
     const talk = new NativeQuranLiveMatcher(words);
@@ -226,7 +261,7 @@ describe("recitation mistakes", () => {
     expect(talk.feed("طيب كده", "c", true).wordFeedback.get(key)).toBeUndefined();
   });
 
-  it("another Quran word read in place of the expected one stops the reader, however close", () => {
+  it("another Quran word read in place of the expected one is a mistake, however close", () => {
     // «ولا الظالمين» for «ولا الضالين»: two letters apart, but a word of the Quran.
     const fatiha = range(1, 1, 7);
     const last = fatiha[fatiha.length - 1];
@@ -237,7 +272,7 @@ describe("recitation mistakes", () => {
     const swapped = range(2, 170, 170).map((word) => (word === target ? "يفعلون" : word.displayText)).join(" ");
     const wrongWord = recite(range(2, 169, 171), [ayah(2, 169), swapped, ayah(2, 171)]);
     expect(wrongWord.flagged.get(`2:170:${target.position}`)).toBe("mistake");
-    expect(wrongWord.reading?.verseKey).toBe("2:170");
+    expect(wrongWord.reading?.verseKey).toBe("2:171");
   });
 
   it("a drawn-out vowel written as a letter is the same word, even when that spelling is a Quran word", () => {

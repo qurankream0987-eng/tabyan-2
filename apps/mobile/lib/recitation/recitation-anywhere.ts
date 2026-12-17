@@ -146,11 +146,17 @@ const MAX_BUFFER = 12;
 const QUICK_DELAY_MS = 250;
 /** Finals in a row the matcher could not place before the reader is looked for elsewhere. */
 const LOST_FINALS = 2;
+/**
+ * Words followed at a place after which it is certainly the reader's: more than those that found
+ * it. From then on the ayah due is known, and reading another one stops there instead of moving.
+ */
+const SETTLED_WORDS = MAX_WORDS;
 
 /**
  * The recognizer's transcripts for a reading that may start, or move, anywhere: until a place is
  * known they are searched in the whole Quran; then a matcher for that place takes them (the
- * words that found it included). Reading far from it for a while looks for the place again.
+ * words that found it included). Until the reader is settled there, reading far from it looks for
+ * the place again; a settled reader who jumps to another ayah is not followed.
  */
 export class AnywhereRecitationMatcher {
   private matcher: NativeQuranLiveMatcher | null = null;
@@ -212,7 +218,7 @@ export class AnywhereRecitationMatcher {
       if (result.diagnostics.unmatched) {
         this.lost += 1;
         this.recent = [...this.recent, text].slice(-3);
-        if (this.lost >= LOST_FINALS) {
+        if (this.lost >= LOST_FINALS && result.progressionWords <= SETTLED_WORDS) {
           const location = findRelocation(this.index, this.recent.join(" "), this.readerPlace());
           if (location) {
             this.relocations += 1;
@@ -294,6 +300,7 @@ function emptyMatch(): NativeRecitationMatch {
     confirmedWordKeys: new Set(),
     wordFeedback: new Map(),
     changedWordStates: [],
+    stopped: false,
     confidence: 0,
     stable: false,
     progressionWords: 0,

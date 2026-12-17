@@ -154,6 +154,50 @@ function tokens(text: string) {
   return normalizeQuranText(text.replace(ASR_PUNCTUATION, " ")).split(" ").filter(Boolean).map((token) => token.replace(DOUBLE_ALEF, "ا"));
 }
 
+/** The words of a transcript as this matcher reads them. */
+export function heardTokens(text: string) {
+  return tokens(text);
+}
+
+/** A word of the text and the heard token taken for it. */
+interface HeardWord {
+  index: number;
+  token: number;
+}
+
+/** A reader who went on past a word he was stopped on (see QuranLiveMatcher.continuationAfter). */
+export interface Continuation {
+  /** Words after the stop that were heard, up to `next`. */
+  read: number[];
+  /** Words after the stop, before the run that shows he went on, that were not heard right. */
+  missed: number[];
+  /** The word he reads next. */
+  next: number;
+  /** Heard tokens used up to `next`; the rest are still to be judged. */
+  consumed: number;
+}
+
+/** Words read right in a row, straight after a wrong one, that show the reader went on. */
+export const CONTINUE_WORDS = 4;
+/** How far after the stop those words may begin, when the words before them were heard too. */
+const CONTINUE_REACH = 24;
+/**
+ * Words in a row after the stop that may be lost without anything heard in their place: fewer
+ * when the reader is in the next ayah after them, which he may have jumped to.
+ */
+const CONTINUE_LOST_WORDS = 2;
+const CONTINUE_LOST_IN_AYAH_WORDS = 4;
+/**
+ * A longer stretch the recognizer garbled: up to this many words, when at least a third as much was
+ * said in their place. A reader who jumps says nothing there.
+ */
+const CONTINUE_GARBLED_WORDS = 8;
+/** From this many garbled words on, the run after them must be longer too. */
+const CONTINUE_LONG_GARBLED_WORDS = 5;
+const CONTINUE_AFTER_GARBLED_WORDS = 6;
+/** Together the words of the run may be at most this far from their spelling. */
+const CONTINUE_MAX_COST = 1;
+
 /** The confidence of each token of `text`, when the recognizer gave one per word; otherwise nothing. */
 function tokenConfidences(text: string, confidences: number[] | undefined, count: number): number[] | undefined {
   if (!confidences) return undefined;
@@ -249,15 +293,22 @@ const WAW_DAGGER_ALEF = /\u0648\u0670/g;
 /** A hamza written on the line («يسـٔلونك», «فسـٔل») is spelled with an alef by the recognizer. */
 const HAMZA_ON_LINE = /\u0640\u0654/g;
 /** Words whose everyday spelling adds a letter the Mushaf leaves out. */
-const SPECIAL_SPELLINGS: Record<string, string> = { "بسم": "باسم", "ليكة": "الايكة" };
+const SPECIAL_SPELLINGS: Record<string, string> = { "بسم": "باسم", "ليكة": "الايكة", "امرؤا": "امرؤ" };
+/** Nouns the Mushaf writes in places with an open ta («شجرت الزقوم», «رحمت الله»). */
+const OPEN_TA = /^([وفبل]?)(رحمت|نعمت|شجرت|امرات|سنت|لعنت|كلمت|بقيت|قرت|فطرت|معصيت|ابنت|جنت)$/;
 /**
  * The word as the recognizer spells it when the Mushaf's spelling differs: the dagger
  * alef of «ذٰلك» dropped, «الصلوٰة» as «الصلاة», «ءأنذرتهم» with one alef, «يسـٔلونك» as
- * «يسألونك», «بسم» as «باسم», «لـٔيكة» as «الأيكة».
+ * «يسألونك», «بسم» as «باسم», «لـٔيكة» as «الأيكة», and a last hamza on a waw or ya as
+ * everyday spelling has it: «جزٰٓؤا» as «جزاء», «يبدؤا» as «يبدأ», «تلقائ» as «تلقاء»,
+ * and an open ta as «شجرة».
  */
 function alternateSpelling(word: CanonicalQuranWord): string | null {
   const special = SPECIAL_SPELLINGS[word.normalizedText];
   if (special) return special;
+  const lastHamza = word.normalizedText.replace(/(?:اؤا|ائ)$/, "اء").replace(/ؤا$/, "ا");
+  if (lastHamza !== word.normalizedText) return lastHamza;
+  if (OPEN_TA.test(word.normalizedText)) return word.normalizedText.replace(/ت$/, "ة");
   const alternate = normalizeQuranText(word.displayText.replace(WAW_DAGGER_ALEF, "ا").replace(DAGGER_ALEF, "").replace(HAMZA_ON_LINE, "\u0623")).replace(DOUBLE_ALEF, "ا");
   return alternate !== word.normalizedText ? alternate : null;
 }
@@ -520,6 +571,115 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     this.carryConfidences = [];
     this.seen.clear();
     return true;
+  }
+
+  /**
+   * Whether a reader stopped on the word at `stop` went on reading from it: the next words
+   * (CONTINUE_WORDS of them, or what is left of the text) heard right, in order, right after it.
+   * Words further on count only when those between were heard, or something was said in their
+   * place, so a reader who jumped to another ayah, even the next one, has not gone on. `heard` is what was said since
+   * the stop, its first `before` tokens being words taken before it; `saidOther`: something was
+   * said in place of the word, it was not left out.
+   */
+  continuationAfter(stop: number, heard: string[], saidOther: boolean, before = 0): Continuation | null {
+    const last = Math.min(this.words.length - 1, stop + 1 + CONTINUE_REACH);
+    for (let from = stop + 1; from <= last; from += 1) {
+      const needed = Math.min(CONTINUE_WORDS, this.words.length - from);
+      // A lone last word proves little: it ends many ayahs.
+      if (needed < 2) break;
+      for (let at = 0; at < heard.length; at += 1) {
+        const run = this.runFrom(heard, at, from);
+        if (run.words < needed || run.costs.slice(0, needed).reduce((sum, cost) => sum + cost, 0) > CONTINUE_MAX_COST) continue;
+        const between = this.heardInOrder(heard.slice(before, at), stop + 1, from);
+        if (!this.wentOn(stop, from, between, Math.max(0, at - before), run.words, saidOther)) continue;
+        const known = new Set(between.map((pair) => pair.index));
+        const missed: number[] = [];
+        for (let index = stop + 1; index < from; index += 1) if (!known.has(index)) missed.push(index);
+        const read = [...known];
+        for (let index = from; index < from + run.words; index += 1) read.push(index);
+        return { read, missed, next: from + run.words, consumed: at + run.tokens };
+      }
+    }
+    return null;
+  }
+
+  /** Whether the words between the stop and `from` were read: `heard` of them, among `said` tokens. */
+  private wentOn(stop: number, from: number, heard: HeardWord[], said: number, runWords: number, saidOther: boolean) {
+    let word = stop;
+    let token = -1;
+    for (const next of [...heard, { index: from, token: said }]) {
+      // The stop itself counts with them when nothing was said for it.
+      const lost = next.index - word - 1 + (word === stop && !saidOther && next.index > stop + 1 ? 1 : 0);
+      const inPlace = next.token - token - 1;
+      const sameAyah = this.words[next.index].verseKey === this.words[word].verseKey;
+      if (lost > (sameAyah ? CONTINUE_LOST_IN_AYAH_WORDS : CONTINUE_LOST_WORDS) && inPlace * 3 < lost) return false;
+      if (lost > CONTINUE_GARBLED_WORDS || (lost >= CONTINUE_LONG_GARBLED_WORDS && runWords < CONTINUE_AFTER_GARBLED_WORDS)) return false;
+      word = next.index;
+      token = next.token;
+    }
+    const known = new Set(heard.map((pair) => pair.index));
+    // A whole ayah less than half heard was jumped over, however short it is: a word or two of
+    // what was read instead often sounds like one of its own.
+    for (let index = stop; index < from; index += 1) {
+      if (this.words[index].position !== 1) continue;
+      let end = index;
+      let count = known.has(index) ? 1 : 0;
+      while (this.words[end + 1]?.verseKey === this.words[index].verseKey) {
+        end += 1;
+        if (known.has(end)) count += 1;
+      }
+      if (end >= from || count * 2 >= end - index + 1) continue;
+      if (!(saidOther && index === stop && end === stop)) return false;
+    }
+    return true;
+  }
+
+  /** The words from `from` heard one after the other, starting at the token `at`. */
+  private runFrom(heard: string[], at: number, from: number) {
+    const costs: number[] = [];
+    let token = at;
+    let index = from;
+    while (token < heard.length && index < this.words.length) {
+      const cost = this.wordCost(heard[token], index, false);
+      if (cost > 0 && token + 1 < heard.length && this.isSplitWord(heard[token], heard[token + 1], index)) {
+        costs.push(0);
+        token += 2;
+        index += 1;
+        continue;
+      }
+      if (cost < 1) {
+        costs.push(cost);
+        token += 1;
+        index += 1;
+        continue;
+      }
+      const joined = index + 1 < this.words.length ? this.pairCost(heard[token], index, index + 1) : 1;
+      if (joined >= 1) break;
+      costs.push(joined, joined);
+      token += 1;
+      index += 2;
+    }
+    return { words: index - from, tokens: token - at, costs };
+  }
+
+  /** The words [from, to) heard in this order in `heard`, others left out (longest such list). */
+  private heardInOrder(heard: string[], from: number, to: number): HeardWord[] {
+    const count = to - from;
+    if (count <= 0 || !heard.length) return [];
+    const length = Array.from({ length: heard.length + 1 }, () => new Array<number>(count + 1).fill(0));
+    const same = (token: number, word: number) => this.wordCost(heard[token], from + word, false) < MISHEARD_COST;
+    for (let i = heard.length - 1; i >= 0; i -= 1) {
+      for (let j = count - 1; j >= 0; j -= 1) {
+        length[i][j] = same(i, j) ? length[i + 1][j + 1] + 1 : Math.max(length[i + 1][j], length[i][j + 1]);
+      }
+    }
+    const found: HeardWord[] = [];
+    for (let i = 0, j = 0; i < heard.length && j < count;) {
+      if (same(i, j)) { found.push({ index: from + j, token: i }); i += 1; j += 1; }
+      else if (length[i + 1][j] >= length[i][j + 1]) i += 1;
+      else j += 1;
+    }
+    return found;
   }
 
   private optionalBasmalaIsAhead() {

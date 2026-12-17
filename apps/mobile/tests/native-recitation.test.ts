@@ -241,6 +241,56 @@ test("Final reveal (hidden modes) shows a word only once a final confirms it, ne
   assert.equal(matcher.feed("الرحمن", "item-2", true).readingWords, 3);
 });
 
+test("Whole reveal (hidden modes) shows a word once a partial has it whole, never from its first letters", () => {
+  const matcher = new NativeQuranLiveMatcher(canonicalWords, { earlyReveal: "whole" });
+  matcher.feed("بسم الله", "item-1", true);
+  assert.equal(matcher.feed("الر", "item-2", false).readingWords, 2);
+  assert.equal(matcher.feed("الرح", "item-2", false).readingWords, 2);
+  const whole = matcher.feed("الرحمن", "item-2", false);
+  assert.equal(whole.readingWords, 3);
+  assert.equal(whole.progressionWords, 2, "shown early, judged only by the final");
+  assert.equal(matcher.feed("الرحمن", "item-2", true).progressionWords, 3);
+});
+
+test("Whole reveal keeps a shown word while the recognizer revises its guess, so words and pages never blink", () => {
+  const matcher = new NativeQuranLiveMatcher(canonicalWords, { earlyReveal: "whole" });
+  matcher.feed("بسم الله", "item-1", true);
+  assert.equal(matcher.feed("الرحمن", "item-2", false).readingWords, 3);
+  assert.equal(matcher.feed("الر", "item-2", false).readingWords, 3, "a shorter revised partial does not hide it");
+  assert.equal(matcher.feed("", "item-2", false).readingWords, 3);
+  assert.equal(matcher.feed("الرحمن", "item-2", true).readingWords, 3);
+});
+
+test("Whole reveal takes a word the recognizer spells another way, and a short word heard whole", () => {
+  const words = ["قل", "هو", "الصلاة", "أولئك"].map((displayText, index) => ({
+    surah: 2, ayah: 1, verseKey: "2:1", position: index + 1, displayText, normalizedText: normalizeQuranText(displayText),
+  })) satisfies CanonicalQuranWord[];
+  const matcher = new NativeQuranLiveMatcher(words, { earlyReveal: "whole" });
+  matcher.setStartPosition({ verseKey: "2:1" });
+  assert.equal(matcher.feed("قل", "item-1", false).readingWords, 1, "a short word heard whole");
+  assert.equal(matcher.feed("قل هو الصلاه", "item-1", false).readingWords, 3, "ta marbuta heard as ha is one word");
+  assert.equal(matcher.feed("قل هو الصلاه اول", "item-1", false).readingWords, 3, "never from its first letters");
+  assert.equal(matcher.feed("قل هو الصلاه اولىك", "item-1", false).readingWords, 4);
+  const other = new NativeQuranLiveMatcher(words, { earlyReveal: "whole" });
+  other.setStartPosition({ verseKey: "2:1" });
+  assert.equal(other.feed("قل هو الصلح", "item-1", false).readingWords, 2, "another word is not shown");
+});
+
+test("A word the Mushaf spells with a last hamza on waw or ya, or an open ta, is not a mistake in everyday spelling", () => {
+  for (const [printed, heard] of [["جَزَٰٓؤُا۟", "جزاء"], ["أَنۢبَـٰٓؤُا۟", "أنباء"], ["تِلْقَآئِ", "تلقاء"], ["يَبْدَؤُا۟", "يبدأ"], ["شَجَرَتَ", "شجرة"]]) {
+    const words = ["وذلك", printed, "الظالمين"].map((displayText, index) => ({
+      surah: 59, ayah: 17, verseKey: "59:17", position: index + 1, displayText, normalizedText: normalizeQuranText(displayText),
+    })) satisfies CanonicalQuranWord[];
+    const matcher = new NativeQuranLiveMatcher(words, { earlyReveal: "whole" });
+    matcher.setStartPosition({ verseKey: "59:17" });
+    matcher.feed("وذلك", "item-1", true);
+    assert.equal(matcher.feed(heard, "item-2", true).readingWords, 2, heard);
+    assert.equal(matcher.feed("الظالمين", "item-3", true).readingWords, 3, heard);
+    matcher.finish();
+    assert.deepEqual(matcher.mistakes(), [], heard);
+  }
+});
+
 test("Native matcher with earlyReveal off lists confirmed word positions from final alignments only", () => {
   const matcher = new NativeQuranLiveMatcher(canonicalWords, { earlyReveal: "off" });
   const partial = matcher.feed("بسم الله", "item-1", false);
@@ -305,7 +355,7 @@ const fatihaWords = [
   normalizedText: normalizeQuranText(displayText),
 }))) satisfies CanonicalQuranWord[];
 
-test("Native matcher stops on a wrong word at once and holds there until it is read right", () => {
+test("Native matcher stops on a wrong word at once and holds there until it is read right or the next four are", () => {
   const matcher = new NativeQuranLiveMatcher(fatihaWords);
   const first = matcher.feed("الحمد لله قال العالمين الرحمن الرحيم", "item-1", true);
   assert.equal(first.wordFeedback.get("1:2:3"), "mistake");
@@ -313,11 +363,19 @@ test("Native matcher stops on a wrong word at once and holds there until it is r
   assert.ok(first.changedWordStates.some((change) => change.key === "1:2:3" && change.state === "CONFIRMED_ERROR"));
   assert.equal(first.reading?.position, 2);
   assert.equal(first.progressionWords, 2);
+  assert.equal(first.stopped, true);
 
-  // Going on without correcting it is not followed.
-  const ignored = matcher.feed("مالك يوم الدين", "item-2", true);
-  assert.equal(ignored.reading?.position, 2);
-  assert.equal(ignored.wordFeedback.has("1:4:1"), false);
+  // Three words past it are not enough; the fourth shows he went on, and the word stays wrong.
+  const wentOn = new NativeQuranLiveMatcher(fatihaWords);
+  wentOn.feed("الحمد لله قال العالمين الرحمن الرحيم", "item-1", true);
+  const followed = wentOn.feed("مالك", "item-2", true);
+  assert.equal(followed.reading?.verseKey, "1:4");
+  assert.equal(followed.stopped, false);
+  assert.equal(followed.wordFeedback.get("1:2:3"), "mistake");
+  assert.equal(followed.wordFeedback.get("1:3:2"), "correct");
+  wentOn.feed("يوم الدين", "item-3", true);
+  assert.equal(wentOn.finish().wordsRecited, 8);
+  assert.equal(wentOn.mistakes()[0].outcome, "uncorrected");
 
   const corrected = matcher.feed("رب العالمين الرحمن الرحيم مالك يوم الدين", "item-3", true);
   assert.equal(corrected.wordFeedback.get("1:2:3"), "corrected");
