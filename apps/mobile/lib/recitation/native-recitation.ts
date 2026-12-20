@@ -27,6 +27,31 @@ export type {
   NativeWordStateChange,
 } from "./native-recitation-matcher";
 
+/** The session that last took the iOS audio session; an older one ending late must not take the microphone from it. */
+let audioSessionOwner: object | null = null;
+
+/**
+ * iOS gives an app a playback-only audio session by default, and the recorder cannot start in it.
+ * Must be called before the permission request: both run in order on the same native queue,
+ * so the category is in place before the recorder starts.
+ */
+function openRecordingAudioSession(owner: object) {
+  if (Platform.OS !== "ios") return;
+  audioSessionOwner = owner;
+  AudioManager.setAudioSessionOptions({
+    iosCategory: "playAndRecord",
+    iosMode: "default",
+    // Without defaultToSpeaker the cues would come out of the earpiece.
+    iosOptions: ["defaultToSpeaker", "allowBluetoothHFP"],
+  });
+}
+
+function closeRecordingAudioSession(owner: object) {
+  if (Platform.OS !== "ios" || audioSessionOwner !== owner) return;
+  audioSessionOwner = null;
+  AudioManager.setAudioSessionOptions({ iosCategory: "playback", iosMode: "default", iosOptions: [] });
+}
+
 function recitationWebSocketUrl() {
   const origin = process.env.EXPO_PUBLIC_WS_ORIGIN ?? apiOrigin();
   const websocketOrigin = origin
@@ -42,14 +67,19 @@ export class NativeRecitationController extends NativeRecitationControllerCore {
     const cues = new NativeRecitationCuePlayer();
     super(matcher, callbacks, {
       isWeb: Platform.OS === "web",
-      requestMicrophonePermission: async () =>
-        (await AudioManager.requestRecordingPermissions()) === "Granted",
+      requestMicrophonePermission: async () => {
+        openRecordingAudioSession(cues);
+        return (await AudioManager.requestRecordingPermissions()) === "Granted";
+      },
       getWebSocketUrl: recitationWebSocketUrl,
       createSocket: (url) => new WebSocket(url) as unknown as NativeSocket,
       createRecorder: () => new AudioRecorder() as unknown as NativeAudioRecorder,
       playCue: (cue) => cues.play(cue),
       prepareAudio: () => cues.prepare(),
-      disposeAudio: () => cues.dispose(),
+      disposeAudio: () => {
+        cues.dispose();
+        closeRecordingAudioSession(cues);
+      },
       ...runtime,
     });
   }

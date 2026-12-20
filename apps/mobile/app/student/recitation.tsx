@@ -445,7 +445,7 @@ export default function NativeRecitationScreen() {
         controllerStartingRef.current = false;
       }
       if (mountedRef.current) setPhase("listening");
-    } catch {
+    } catch (error) {
       if (sessionId) {
         try {
           await cancelServerSession(sessionId);
@@ -457,7 +457,9 @@ export default function NativeRecitationScreen() {
       controllerRef.current = null;
       if (mountedRef.current) {
         setPhase("error");
-        setErrorText("تعذر بدء التسميع. تحقّق من الإذن والاتصال ثم أعد المحاولة.");
+        setErrorText(error instanceof Error && /record|microphone|audio input/i.test(error.message)
+          ? "تعذر تشغيل الميكروفون. تحقّق من إذن الميكروفون وأغلق أي تطبيق يستخدمه ثم أعد المحاولة."
+          : "تعذر بدء التسميع. تحقّق من الاتصال ثم أعد المحاولة.");
       }
     }
   }

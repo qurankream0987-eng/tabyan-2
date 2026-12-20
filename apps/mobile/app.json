@@ -12,7 +12,7 @@
       "supportsTablet": false,
       "bundleIdentifier": "app.replit.tbyan",
       "googleServicesFile": "./GoogleService-Info.plist",
-      "buildNumber": "20",
+      "buildNumber": "22",
       "usesAppleSignIn": true,
       "infoPlist": {
         "CFBundleDisplayName": "تبيان",
