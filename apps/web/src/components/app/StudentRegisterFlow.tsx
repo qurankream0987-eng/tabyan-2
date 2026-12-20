@@ -4,6 +4,7 @@ import Modal from "./Modal";
 import PrimaryButton from "./PrimaryButton";
 import Icon from "./Icon";
 import PhoneField from "./PhoneField";
+import PasswordResetForm from "./PasswordResetForm";
 import { authStore } from "@/lib/auth";
 import { loginWebSession } from "@/lib/web-login";
 import { loginIdentifierTarget } from "@/lib/login-identifier";
@@ -27,7 +28,7 @@ import {
 
 // choice: دخول الحساب الحالي أو التسجيل اليدوي — login: دخول المستخدم المسجّل
 // biometric: خطوة إعداد البصمة بعد إنشاء الحساب مباشرة (خارج baseFlow لأنها تتطلب جلسة)
-type Step = "choice" | "name" | "birthdate" | "phone" | "login" | "school" | "level" | "grade" | "password" | "email" | "biometric";
+type Step = "choice" | "name" | "birthdate" | "phone" | "login" | "reset" | "school" | "level" | "grade" | "password" | "email" | "biometric";
 type StartMode = "register" | "login" | "choice";
 type SchoolStage = "primary" | "middle" | "high";
 
@@ -369,7 +370,7 @@ export default function StudentRegisterFlow({
 
   const goNext = async () => {
     setErr("");
-    if (step === "choice" || step === "login" || step === "biometric") return;
+    if (step === "choice" || step === "login" || step === "reset" || step === "biometric") return;
     const decision = getStudentRegistrationStepDecision(step, registrationValues);
     if (decision.error) {
       setErr(decision.error.message);
@@ -487,7 +488,7 @@ export default function StudentRegisterFlow({
       </div>
 
       {/* خطوة البصمة خارج مسار التسجيل (حساب منشأ أصلاً) — لا يظهر لها شريط تقدم بقيمة صفرية */}
-      {step !== "choice" && step !== "biometric" && step !== "login" && <ProgressBar index={Math.max(stepIdx, 0)} total={flow.length} />}
+      {step !== "choice" && step !== "biometric" && step !== "login" && step !== "reset" && <ProgressBar index={Math.max(stepIdx, 0)} total={flow.length} />}
 
       {step === "choice" && (
         <div>
@@ -735,10 +736,21 @@ export default function StudentRegisterFlow({
           >
             {busy ? "جارٍ الدخول…" : "تسجيل الدخول"}
           </PrimaryButton>
+          <button type="button" data-testid="button-forgot-password" onClick={() => { setErr(""); setStep("reset"); }} className="block mx-auto mt-3 py-1 font-readex text-sm font-bold text-burgundy dark:text-gold hover:underline">
+            نسيت كلمة السر؟
+          </button>
           <button onClick={() => { setLoginIdentifier(""); setLoginPassword(""); setStep("phone"); }} className="w-full mt-3 rounded-xl border-2 border-input py-3 font-readex font-bold text-sm text-muted-foreground hover:bg-muted transition">
             إنشاء حساب جديد
           </button>
         </div>
+      )}
+
+      {step === "reset" && (
+        <PasswordResetForm
+          initialEmail={loginIdentifier.includes("@") ? loginIdentifier.trim() : ""}
+          onBack={() => setStep("login")}
+          onDone={(resetEmail) => { setLoginIdentifier(resetEmail); setLoginPassword(""); setStep("login"); }}
+        />
       )}
 
       {step === "school" && (

@@ -4,6 +4,7 @@ import Modal from "./Modal";
 import PrimaryButton from "./PrimaryButton";
 import Icon from "./Icon";
 import PhoneField from "./PhoneField";
+import PasswordResetForm from "./PasswordResetForm";
 import { authStore } from "@/lib/auth";
 import { loginWebSession } from "@/lib/web-login";
 import { loginIdentifierTarget } from "@/lib/login-identifier";
@@ -66,7 +67,7 @@ export default function TeacherRegisterFlow({ open, onClose }: { open: boolean; 
   const [password2, setPassword2] = useState("");
   const [err, setErr] = useState("");
   // دخول المعلمين أصحاب الحسابات المنشأة من لوحة الإشراف (بلا هاتف) — اسم مستخدم + كلمة سر
-  const [mode, setMode] = useState<"register" | "login">("register");
+  const [mode, setMode] = useState<"register" | "login" | "reset">("register");
   const [loginUser, setLoginUser] = useState("");
   const [loginPass, setLoginPass] = useState("");
 
@@ -187,11 +188,23 @@ export default function TeacherRegisterFlow({ open, onClose }: { open: boolean; 
           <PrimaryButton onClick={submitPasswordLogin} disabled={busy} className="w-full mt-5 py-3 text-base">
             {busy ? "جارٍ الدخول…" : "دخول"}
           </PrimaryButton>
+          <button type="button" onClick={() => { setMode("reset"); setErr(""); }}
+            className="block mx-auto mt-3 py-1 font-readex text-sm font-bold text-burgundy dark:text-gold hover:underline">
+            نسيت كلمة السر؟
+          </button>
           <button type="button" onClick={() => { setMode("register"); setErr(""); }}
             className="w-full mt-3 font-readex text-sm font-bold text-muted-foreground hover:text-foreground transition">
             ليس لديك حساب؟ سجّل كمعلم جديد
           </button>
         </div>
+      )}
+
+      {mode === "reset" && (
+        <PasswordResetForm
+          initialEmail={loginUser.includes("@") ? loginUser.trim() : ""}
+          onBack={() => setMode("login")}
+          onDone={(resetEmail) => { setLoginUser(resetEmail); setLoginPass(""); setMode("login"); }}
+        />
       )}
 
       {mode === "register" && step === "name" && (

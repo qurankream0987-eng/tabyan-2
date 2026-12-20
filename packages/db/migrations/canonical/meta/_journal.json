@@ -50,6 +50,13 @@
       "when": 1796654934783,
       "tag": "0006_biometric_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797784375669,
+      "tag": "0007_password_reset_codes",
+      "breakpoints": true
     }
   ]
 }

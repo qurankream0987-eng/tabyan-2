@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
-import { and, desc, eq, gt, gte, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
@@ -16,14 +16,19 @@ import {
   recordings, securityEvents, sessionParticipants, students, studentPasswordLoginAttempts, studentSettings,
   shariaContent, systemSettings, teacherCertificates, teachers, teacherSettings, teacherMessages,
   userStorageObjects, users,
-  webauthnChallenges, webauthnCredentials, biometricDevices,
+  webauthnChallenges, webauthnCredentials, biometricDevices, passwordResetCodes,
 } from "@workspace/db";
-import { hasMinimumNameParts, isValidPersonName, normalizePersonName, normalizePhoneInput, normalizeUsername, isValidUsername } from "@workspace/tabyan-domain/input-normalization";
+import { hasMinimumNameParts, isValidPersonName, normalizeDigits, normalizePersonName, normalizePhoneInput, normalizeUsername, isValidUsername } from "@workspace/tabyan-domain/input-normalization";
 import { isNonWhitespacePassword } from "@workspace/tabyan-domain/password-validation";
 import { registrationEmailSchema, validateStudentBirthDate } from "../lib/registration-validation";
 import { canDeletePrivateMedia, isProtectedVideoMediaType } from "../lib/mediaDeletionPolicy";
 import { continueGoogleAccount, exchangeGoogleCode, GOOGLE_REDIRECT_URI, readGoogleTicket } from "../lib/google-identity";
 import { continueAppleAccount, readAppleTicket, verifyAppleIdToken } from "../lib/apple-identity";
+import { isMailConfigured, sendMail } from "../lib/mailer";
+import {
+  createResetCode, resetCodeEmail, resetCodeHash, resetCodeMatches,
+  RESET_CODE_MAX_ATTEMPTS, RESET_CODE_TTL_MS, RESET_MAX_CODES_PER_HOUR, RESET_RESEND_COOLDOWN_MS,
+} from "../lib/password-reset";
 
 const COUNTRY_PHONE_RULES: Record<string, { minLength: number; maxLength: number }> = {
   "965": { minLength: 8, maxLength: 8 },
@@ -169,6 +174,22 @@ async function logSecurityEvent(eventType: string, opts: { phone?: string; ip?: 
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Counts this attempt against an hourly limit for the caller's network address. */
+async function enforceHourlyIpLimit(ctx: { req: { headers: Record<string, unknown> } }, eventType: string, limit: number) {
+  const ip = clientIp(ctx) || "unknown";
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${eventType + ":" + ip}, 0))`);
+    const recent = await tx.select({ id: securityEvents.id }).from(securityEvents)
+      .where(and(eq(securityEvents.eventType, eventType), eq(securityEvents.ipAddress, ip),
+        gte(securityEvents.createdAt, new Date(Date.now() - 3600000))));
+    if (recent.length >= limit) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "عدد كبير من المحاولات — حاول بعد قليل" });
+    await tx.insert(securityEvents).values({
+      id: crypto.randomUUID(), eventType, ipAddress: ip,
+      userAgent: ((ctx.req.headers["user-agent"] as string) ?? "").slice(0, 500) || null,
+    });
+  });
+}
 
 type PrivateDeletionMediaType =
   | "profile_asset" | "student_certificate"
@@ -1096,6 +1117,104 @@ export const authRouter = createRouter({
         details: { userId: result.userId, role: result.role },
       });
       return { ok: true as const, token: result.token, role: result.role, name: result.name };
+    }),
+
+  /** Emails a one-time code to the student or teacher who owns this address.
+   *  The answer is the same whether or not the address has an account. */
+  requestPasswordReset: publicQuery
+    .input(z.object({ email: emailSchema }))
+    .mutation(async ({ input, ctx }) => {
+      if (!isMailConfigured()) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "استعادة كلمة المرور بالبريد غير متاحة الآن — تواصل مع الدعم" });
+      }
+      await enforceHourlyIpLimit(ctx, "password_reset_request_ip", 20);
+      const issued = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${"password-reset:" + input.email}, 0))`);
+        const [u] = await tx.select({ id: users.id, isActive: users.isActive }).from(users)
+          .where(and(sql`lower(${users.email}) = ${input.email}`, inArray(users.role, ["student", "teacher"]))).limit(1);
+        if (!u || !u.isActive) return null;
+        const now = Date.now();
+        const recent = await tx.select({ createdAt: passwordResetCodes.createdAt }).from(passwordResetCodes)
+          .where(and(eq(passwordResetCodes.userId, u.id), gte(passwordResetCodes.createdAt, new Date(now - 3600000))))
+          .orderBy(desc(passwordResetCodes.createdAt));
+        const last = recent[0]?.createdAt?.getTime() ?? 0;
+        if (recent.length >= RESET_MAX_CODES_PER_HOUR || now - last < RESET_RESEND_COOLDOWN_MS) return null;
+        // Only the newest code works.
+        await tx.update(passwordResetCodes).set({ usedAt: new Date(now) })
+          .where(and(eq(passwordResetCodes.userId, u.id), isNull(passwordResetCodes.usedAt)));
+        const id = randomUUID();
+        const code = createResetCode();
+        await tx.insert(passwordResetCodes).values({
+          id, userId: u.id, codeHash: resetCodeHash(id, code),
+          expiresAt: new Date(now + RESET_CODE_TTL_MS), createdAt: new Date(now),
+        });
+        return { id, code, userId: u.id };
+      });
+      if (issued) {
+        // Not awaited: the response time must not reveal that the address has an account.
+        void sendMail(resetCodeEmail(input.email, issued.code)).catch(async (error: unknown) => {
+          const reason = (error as { code?: string })?.code ?? "unknown";
+          console.error(`[password-reset] email not sent (${reason})`);
+          // An undelivered code must not use up the owner's limit.
+          await db.delete(passwordResetCodes).where(eq(passwordResetCodes.id, issued.id)).catch(() => undefined);
+          await logSecurityEvent("password_reset_email_failed", { details: { userId: issued.userId, reason } });
+        });
+      }
+      return { ok: true as const };
+    }),
+
+  /** Sets a new password with the emailed code and signs the account out everywhere. */
+  resetPassword: publicQuery
+    .input(z.object({
+      email: emailSchema,
+      code: z.string().transform((value) => normalizeDigits(value).replace(/\s+/g, ""))
+        .refine((value) => /^\d{6}$/.test(value), "أدخل الرمز المكوّن من 6 أرقام"),
+      password: passwordSchema,
+      confirmPassword: z.string(),
+    }).refine((data) => data.password === data.confirmPassword, { path: ["confirmPassword"], message: "كلمتا السر غير متطابقتين" }))
+    .mutation(async ({ input, ctx }) => {
+      await enforceHourlyIpLimit(ctx, "password_reset_confirm_ip", 30);
+      const passwordHash = await bcrypt.hash(input.password, 10);
+      // A wrong code returns instead of throwing, so the counted attempt is committed.
+      const userId = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${"password-reset:" + input.email}, 0))`);
+        const [u] = await tx.select({ id: users.id, phone: users.phone, email: users.email, isActive: users.isActive }).from(users)
+          .where(and(sql`lower(${users.email}) = ${input.email}`, inArray(users.role, ["student", "teacher"]))).limit(1);
+        if (!u || !u.isActive) return null;
+        const now = new Date();
+        const [row] = await tx.select().from(passwordResetCodes)
+          .where(and(eq(passwordResetCodes.userId, u.id), isNull(passwordResetCodes.usedAt), gt(passwordResetCodes.expiresAt, now)))
+          .orderBy(desc(passwordResetCodes.createdAt)).limit(1);
+        if (!row || row.attempts >= RESET_CODE_MAX_ATTEMPTS) return null;
+        if (!resetCodeMatches(row.id, input.code, row.codeHash)) {
+          await tx.update(passwordResetCodes).set({ attempts: row.attempts + 1 }).where(eq(passwordResetCodes.id, row.id));
+          return null;
+        }
+        await tx.update(passwordResetCodes).set({ usedAt: now }).where(eq(passwordResetCodes.id, row.id));
+        await tx.update(users).set({ passwordHash }).where(eq(users.id, u.id));
+        // Whoever held the old password, or a fingerprint set up with it, is signed out.
+        await tx.delete(authTokens).where(eq(authTokens.userId, u.id));
+        await tx.update(biometricDevices).set({ revokedAt: now }).where(eq(biometricDevices.userId, u.id));
+        await tx.delete(webauthnCredentials).where(eq(webauthnCredentials.userId, u.id));
+        // Lift the lock left by the wrong passwords that led here (including a number typed without its code).
+        const phones = u.phone ? phoneVariants(u.phone) : [];
+        await tx.delete(studentPasswordLoginAttempts).where(or(
+          inArray(studentPasswordLoginAttempts.identifier, [...phones, input.email]),
+          ...(u.phone ? [and(
+            sql`${studentPasswordLoginAttempts.identifier} ~ '^[0-9]{7,15}$'`,
+            sql`${u.phone} like '%' || ${studentPasswordLoginAttempts.identifier}`,
+          )] : []),
+        ));
+        return u.id;
+      });
+      const ip = clientIp(ctx);
+      const userAgent = ctx.req.headers["user-agent"] as string;
+      if (!userId) {
+        await logSecurityEvent("password_reset_failed", { ip, userAgent });
+        throw new TRPCError({ code: "BAD_REQUEST", message: "الرمز غير صحيح أو انتهت صلاحيته — راجعه أو اطلب رمزاً جديداً" });
+      }
+      await logSecurityEvent("password_reset_success", { ip, userAgent, details: { userId } });
+      return { ok: true as const };
     }),
 
   // ── WebAuthn: الدخول بالبصمة / Face ID / Touch ID بتحقق خادمي كامل ──────────

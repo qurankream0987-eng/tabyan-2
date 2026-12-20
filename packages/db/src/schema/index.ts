@@ -902,6 +902,17 @@ export const biometricDevices = pgTable("biometric_devices", {
   createdAt: createdAt(),
 }, (t) => [index("idx_biometric_devices_user").on(t.userId)]);
 
+// Email codes for a forgotten password. Only the hash is stored; a row is one code.
+export const passwordResetCodes = pgTable("password_reset_codes", {
+  id: id(),
+  userId: varchar("user_id", { length: 36 }).notNull().references(() => users.id, { onDelete: "cascade" }),
+  codeHash: varchar("code_hash", { length: 64 }).notNull(),
+  attempts: integer("attempts").default(0).notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  usedAt: timestamp("used_at"),
+  createdAt: createdAt(),
+}, (t) => [index("idx_password_reset_codes_user").on(t.userId, t.createdAt)]);
+
 export const webauthnChallenges = pgTable("webauthn_challenges", {
   id: id(),
   userId: varchar("user_id", { length: 36 }),               // فارغ لتحدي الدخول قبل معرفة المستخدم

@@ -26,16 +26,18 @@
     "@simplewebauthn/server": "^13.3.2",
     "@trpc/server": "^11.8.1",
     "@workspace/db": "*",
+    "@workspace/tabyan-domain": "*",
     "bcryptjs": "^3.0.3",
     "drizzle-orm": "^0.45.2",
+    "nodemailer": "^7.0.13",
     "superjson": "^2.2.6",
-    "zod": "3.25.76",
-    "@workspace/tabyan-domain": "*"
+    "zod": "3.25.76"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
     "@types/express": "^5.0.6",
     "@types/node": "^25.3.3",
+    "@types/nodemailer": "^7.0.12",
     "typescript": "~5.9.3",
     "vitest": "^4.1.10"
   }
