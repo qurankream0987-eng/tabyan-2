@@ -50,6 +50,7 @@ export const expectedPublicTables = new Set([
   "email_otp_codes",
   "security_events",
   "auth_tokens",
+  "password_reset_codes",
   "webauthn_credentials",
   "webauthn_challenges",
   "biometric_devices",

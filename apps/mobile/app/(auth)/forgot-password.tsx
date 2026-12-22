@@ -89,12 +89,17 @@ export default function ForgotPassword() {
           <Text style={[styles.title, { color: colors.text }]}>استعادة كلمة السر</Text>
           <Text style={[styles.description, { color: colors.muted }]}>
             {sent
-              ? "إذا كان هذا البريد مسجّلاً لحساب في تبيان، فسيصلك رمز من 6 أرقام صالح لمدة 15 دقيقة. راجع أيضاً مجلد الرسائل غير المرغوبة."
+              ? "إذا كان هذا البريد مسجّلاً لحساب في تبيان، فسيصلك رمز من 6 أرقام صالح لمدة 15 دقيقة."
               : "أدخل البريد الإلكتروني المسجّل في حسابك لنرسل إليه رمز الاستعادة"}
           </Text>
           {sent ? (
             <>
               <Text style={[styles.email, { color: colors.text }]}>{email.trim()}</Text>
+              {/* Mail from the support address often lands in spam until the sending domain is set up. */}
+              <View testID="reset-spam-note" accessibilityRole="text" style={[styles.note, { backgroundColor: colors.selected, borderColor: colors.border }]}>
+                <Text style={[styles.noteTitle, { color: colors.text }]}>لم تصلك الرسالة خلال دقيقة؟</Text>
+                <Text style={[styles.noteBody, { color: colors.muted }]}>افتح مجلد الرسائل غير المرغوبة (Spam)، فقد تصل إليه رسالتنا. وإن وجدتها هناك فاضغط «ليست رسالة غير مرغوب فيها» لتصلك رسائلنا القادمة في البريد الوارد.</Text>
+              </View>
               <TextInput
                 key="code" testID="reset-code" accessibilityLabel="رمز التحقق" value={code} autoFocus
                 onChangeText={(value) => { setCode(normalizeDigits(value).replace(/\D/g, "").slice(0, 6)); setError(""); }}
@@ -164,6 +169,9 @@ const styles = StyleSheet.create({
   description: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 13, lineHeight: 22, textAlign: "center", marginTop: 4, marginBottom: 17 },
   hint: { marginTop: 14, marginBottom: 0 },
   email: { fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 14, textAlign: "center", marginBottom: 12 },
+  note: { borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 11, marginBottom: 14 },
+  noteTitle: { fontFamily: "IBMPlexSansArabic_600SemiBold", fontSize: 13, lineHeight: 22, textAlign: "right" },
+  noteBody: { fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 12, lineHeight: 20, textAlign: "right", marginTop: 2 },
   input: { minHeight: 50, paddingVertical: 8, borderRadius: 14, borderWidth: 1, paddingHorizontal: 15, fontFamily: "IBMPlexSansArabic_400Regular", fontSize: 14, marginBottom: 11 },
   error: { fontFamily: "IBMPlexSansArabic_500Medium", fontSize: 12, textAlign: "center", lineHeight: 20, marginVertical: 8 },
   submit: { minHeight: 50, borderRadius: 999, marginTop: 10 },

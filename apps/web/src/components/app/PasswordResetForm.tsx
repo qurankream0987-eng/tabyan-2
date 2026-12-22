@@ -66,13 +66,18 @@ export default function PasswordResetForm({ initialEmail = "", onBack, onDone }:
         <h2 className="font-amiri text-2xl text-burgundy font-bold">استعادة كلمة السر</h2>
         <p className="text-sm text-muted-foreground font-readex mt-1">
           {sent
-            ? "إذا كان هذا البريد مسجّلاً لحساب في تبيان، فسيصلك رمز من 6 أرقام صالح لمدة 15 دقيقة. راجع أيضاً مجلد الرسائل غير المرغوبة."
+            ? "إذا كان هذا البريد مسجّلاً لحساب في تبيان، فسيصلك رمز من 6 أرقام صالح لمدة 15 دقيقة."
             : "أدخل البريد الإلكتروني المسجّل في حسابك لنرسل إليه رمز الاستعادة"}
         </p>
       </div>
       {sent ? (
         <>
           <p dir="ltr" className="mb-3 break-all text-center font-readex text-sm font-bold text-foreground">{email.trim()}</p>
+          {/* Mail from the support address often lands in spam until the sending domain is set up. */}
+          <div role="note" data-testid="reset-spam-note" className="mb-4 rounded-xl border border-gold/40 bg-gold/10 px-4 py-3 text-right font-readex">
+            <p className="text-sm font-bold text-foreground">لم تصلك الرسالة خلال دقيقة؟</p>
+            <p className="mt-1 text-xs leading-6 text-muted-foreground">افتح مجلد الرسائل غير المرغوبة (Spam)، فقد تصل إليه رسالتنا. وإن وجدتها هناك فاضغط «ليست رسالة غير مرغوب فيها» لتصلك رسائلنا القادمة في البريد الوارد.</p>
+          </div>
           <input
             key="code" autoFocus dir="ltr" inputMode="numeric" autoComplete="one-time-code" value={code}
             onChange={(e) => { setCode(normalizeDigits(e.target.value).replace(/\D/g, "").slice(0, 6)); setErr(""); }}
