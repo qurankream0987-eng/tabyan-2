@@ -67,6 +67,10 @@ const MISSING = 0.7;
 const OTHER_CONSONANT = 0.9;
 /** Between sounds heard less surely than this, a consonant may have gone unheard. */
 const CLEAR = 0.7;
+/** Heard as surely as this, a near consonant was said, not misheard. */
+const SURE = 0.95;
+/** From the last sound of a word to the next one, when the reader stopped between them. */
+const STOP_SECONDS = 0.9;
 /** Silence after which a word left in its middle is not taken up again. */
 const CUT_SECONDS = 1;
 /** Of a pronunciation the word has elsewhere (before a stop, before another letter). */
@@ -317,7 +321,8 @@ export class PhonemeReader {
   private brokenOff(read: Read, position: number): ReadWord | null {
     const { quran } = this;
     const last = this.unit(this.count - 1).id;
-    if (read.end - read.start < 2 || quran.held(last) || quran.held(quran.units[position + 1])) return null;
+    if (read.end - read.start < 2 || quran.held(last) || quran.drawn(quran.units[position + 1])) return null;
+    if (position + 2 === quran.starts[read.word + 1] && (quran.endsInTanween(read.word) || quran.endsInTaMarbuta(read.word))) return null;
     const said = position - quran.starts[read.word] + 1;
     if (this.fit(read, quran.unitsOf(read.word).subarray(0, said)) >= SAME_WORD) return null;
     return this.cutAt(read, said);
@@ -345,17 +350,29 @@ export class PhonemeReader {
     };
     for (let i = 0; i <= heard.length; i++) for (let j = 0; j < width; j++) if (i || j) cost[i * width + j] = step(i, j).least;
     const clear = (i: number) => (heard[i]?.probability ?? 1) >= CLEAR;
+    // Said one way at a stop and another before the next word.
+    const after = this.unit(read.end);
+    const stops = !!after && heard.length > 0 && after.at - heard[heard.length - 1].at >= STOP_SECONDS;
+    const last = units.length - 1;
+    const tanween = quran.endsInTanween(read.word);
+    const marbuta = quran.endsInTaMarbuta(read.word);
     let wrong = -1;
     for (let i = heard.length, j = units.length; i || j;) {
       const { missed, said, least } = step(i, j);
       if (said === least) {
-        if (this.mismatch(heard[i - 1], units[j - 1]) >= OTHER_CONSONANT) wrong = j - 1;
+        const { id, probability } = heard[i - 1];
+        const same = j - 1 === last && (tanween || (marbuta && quran.taMarbuta(id)))
+          || (probability < SURE && quran.misheard(id, units[j - 1]));
+        if (!same && this.mismatch(heard[i - 1], units[j - 1]) >= OTHER_CONSONANT) wrong = j - 1;
         i -= 1;
         j -= 1;
       } else if (missed === least) {
         j -= 1;
-        // A closing noon or meem fades after a long vowel («النعيم»): unheard, not left out.
-        const faded = j === units.length - 1 && quran.nasal(units[j]) && quran.held(units[j - 1]) && i > 0 && quran.held(heard[i - 1].id);
+        // A closing noon or meem fades after a long vowel («النعيم»), more so before a silence, where
+        // a doubled one («بعولتهن») does too: unheard, not left out.
+        const faded = j === last && (tanween || (marbuta && stops) || (quran.nasal(units[j]) && (stops
+          ? quran.held(units[j]) || quran.held(units[j - 1])
+          : quran.held(units[j - 1]) && i > 0 && quran.held(heard[i - 1].id))));
         if (quran.omission[units[j]] >= MISSING - 0.01 && !faded && clear(i - 1) && clear(i)) wrong = j;
       } else i -= 1;
     }

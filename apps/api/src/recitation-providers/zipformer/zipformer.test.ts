@@ -131,6 +131,29 @@ test("a letter missing from a word is told, and where", () => {
   assert.deepEqual(heard(say([...sounds.slice(0, 3), sounds[3].slice(0, sounds[3].indexOf("ۦ"))]), 3).length, 3);
 });
 
+test("an ending unheard at a stop is no mistake, the same ending left out before a word is", () => {
+  const judged = (key: string, word: string, stop: boolean) => {
+    const { words, sounds } = ayah(key);
+    const at = words.indexOf(word);
+    const said = [...sounds];
+    said[at] = quran.tokenize(said[at]).slice(0, -1).map((id) => quran.names[id]).join("");
+    if (stop) said.splice(at + 1, 0, "|");
+    const units = say(said).map((unit) => ({ ...unit, at: unit.at * 2 })); // Not a fast reading.
+    const reader = new PhonemeReader(quran);
+    reader.expect(words);
+    const settled = units.flatMap((unit) => reader.read([unit], unit.at, "agreed").settled);
+    settled.push(...reader.read([], (units.at(-1)?.at ?? 0) + 1, "all").settled);
+    const heard = settled.find((read) => read.text === word);
+    return heard ? heard.part ?? 1 : 0;
+  };
+  // The noon of a tanween: never.
+  assert.equal(judged("4:14", "نارا", true), 1);
+  assert.equal(judged("4:14", "نارا", false), 1);
+  // A ta marbuta: a faint ha at a stop, a ta before «ثم».
+  assert.equal(judged("3:55", "القيامة", true), 1);
+  assert.notEqual(judged("3:55", "القيامة", false), 1);
+});
+
 test("a look ahead shows the next sounds and changes nothing", () => {
   const { words, sounds } = ayah("67:1");
   const units = say(sounds);

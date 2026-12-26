@@ -50,7 +50,7 @@ export interface RecitationPageProps {
   sayingWord?: { verseKey: string; position: number; part: number; wrong?: boolean } | null;
   revealedWords: Map<string, number>;
   /** حالات تغذية AI الراجعة ("verseKey:position") — لون/خط سفلي فقط. */
-  wordStates?: Map<string, WordFeedbackState>;
+  wordStates?: ReadonlyMap<string, WordFeedbackState>;
   /** وضع الحفظ/الاختبار فقط: إخفاء علامات الآيات (opacity) دون تغيير الهندسة. */
   hideAyahMarkers?: boolean;
   /** اختبار الحفظ: إخفاء ترويسات السور والبسملة (opacity) كي لا تكشف الموضع. */

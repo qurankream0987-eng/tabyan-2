@@ -24,8 +24,11 @@ describe("a word gone wrong inside («الحم» for «الحمد»)", () => {
 
   it("stops there too when he went on, with the words before it taken", () => {
     const { said, live } = session();
-    expect(said("الحمد لله رب العالمين الرحمان", [1, 1, 0.5, 1, 1])).toEqual({ stopped: true, at: 2, saying: [3, 0.5, true] });
+    expect(said("الحمد لله رب العالمين", [1, 1, 0.5, 1])).toEqual({ stopped: true, at: 2, saying: [3, 0.5, true] });
     expect(live.engine.mistakeAt(2)?.heard).toBe("ر");
+    // Two words read right straight after it: he is followed again, the word stays marked.
+    expect(said("الرحمان")).toMatchObject({ stopped: false, at: 5 });
+    expect(live.engine.stateAt(2)).toBe("CONFIRMED_ERROR");
   });
 
   it("shows the next try as it is said, and goes on once the word is right", () => {

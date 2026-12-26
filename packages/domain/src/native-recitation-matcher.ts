@@ -53,6 +53,8 @@ export interface NativeRecitationMatch<W extends CanonicalQuranWord = CanonicalQ
   saying: { word: W; part: number; wrong?: boolean } | null;
   /** Display state per `verseKey:position`, from the shared recitation state engine. */
   wordFeedback: ReadonlyMap<string, NativeWordFeedback>;
+  /** Words a partial has whole now, before the final judges them. Display only. */
+  earlyWords?: readonly W[];
   /** Engine states that changed in this event (for mistake/correction cues). */
   changedWordStates: readonly NativeWordStateChange[];
   /** The reader is stopped on a mistake now; one he went on past stays marked without stopping him. */
@@ -165,6 +167,23 @@ export interface TranscriptContext {
   wordParts?: readonly number[];
 }
 
+const EMPTY_MAPS = { confirmedWordKeys: new Set<string>(), wordFeedback: new Map<string, NativeWordFeedback>() };
+
+/** `{ ...base, ...changes }` that leaves what is built on reading unbuilt. */
+function copyWith<T extends object>(base: T, changes: Partial<T>): T {
+  return Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(base), ...Object.getOwnPropertyDescriptors(changes) }) as T;
+}
+
+/** One letter apart: changed, added or left out. */
+function nearlySame(a: string, b: string) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start += 1;
+  let end = 0;
+  while (end < Math.min(a.length, b.length) - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end += 1;
+  return Math.max(a.length, b.length) - start - end <= 1;
+}
+
 export function confirmedWordKey(word: Pick<CanonicalQuranWord, "verseKey" | "position">) {
   return `${word.verseKey}:${word.position}`;
 }
@@ -190,11 +209,39 @@ export function spellingSkeleton(word: string) {
   return word.replace(/[ؤ]/g, "و").replace(/[ئى]/g, "ي").replace(/ة/g, "ه").replace(/[اأإآٱءٰ]/g, "");
 }
 
+const BASMALA = ["بسم", "الله", "الرحمان", "الرحيم"].map(spellingSkeleton);
+
+/** How far back a reader goes to read on, and how near ahead the same word speaks for words left out. */
+const AGAIN_WORDS = 40;
+const AGAIN_AHEAD_WORDS = 6;
+
+/** Words listed behind and ahead of the reader: more than the page he is on and any ayah shown to him. */
+const SHOWN_BEHIND = 400;
+const SHOWN_AHEAD = 200;
+
+class ShownStates extends Map<string, RecitationWordState> {
+  constructor(private readonly further: (key: string) => RecitationWordState | undefined) {
+    super();
+  }
+
+  override get(key: string) {
+    return super.get(key) ?? this.further(key);
+  }
+}
+
 export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord> {
   /** Shared with the web reader, which shows its own sheets from them. */
   readonly matcher: QuranLiveMatcher<W>;
   readonly engine: RecitationStateEngine;
   private readonly indexByKey = new Map<string, number>();
+  private indexed = 0;
+  /**
+   * The reader went back over words he had read: the one he says next. Without `next`, a word that
+   * is not the one due but was read shortly before; the next word tells whether he went back.
+   */
+  private back: { said: string[]; confidences: number[]; next?: number } | null = null;
+  /** Words of the basmala said before the surah due next. */
+  private basmala = 0;
   private readonly confirmedIndices = new Set<number>();
   private readingIndex = -1;
   private lastEvent = "";
@@ -242,6 +289,8 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     if (!this.matcher.setStartPosition(position)) return false;
     this.engine.setStart(this.matcher.committedIndex());
     this.confirmedIndices.clear();
+    this.back = null;
+    this.basmala = 0;
     this.early.clear();
     this.saying = null;
     this.cut = null;
@@ -268,12 +317,140 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     return words;
   }
 
+  /**
+   * A reader who pauses often goes back some words and reads on from there. That is no mistake:
+   * the words said again are taken in their place, and only what comes after them is new.
+   */
   feed(text: string, itemId: string, isFinal: boolean, wordConfidences?: number[], context?: TranscriptContext): NativeRecitationMatch<W> {
+    if (!isFinal || context?.wordParts?.some((part) => part < 1)) {
+      // A word that may begin such a return waits for the one after it.
+      if (isFinal) this.back = null;
+      return this.feedNext(text, itemId, isFinal, wordConfidences, context);
+    }
+    const tokens = text.split(" ");
+    const confidences = wordConfidences?.length === tokens.length ? wordConfidences : undefined;
+    const waiting = this.back?.next === undefined ? this.back : null;
+    const all = waiting ? [...waiting.said, ...tokens] : tokens;
+    const sure = waiting ? [...waiting.confidences, ...(confidences ?? tokens.map(() => 1))] : confidences;
+    if (waiting) this.back = null;
+    let result: NativeRecitationMatch<W> | null = null;
+    const merge = (next: NativeRecitationMatch<W>) => {
+      result = result ? copyWith(next, {
+        stable: result.stable || next.stable,
+        changedWordStates: [...result.changedWordStates, ...next.changedWordStates],
+        changedIndices: [...result.changedIndices ?? [], ...next.changedIndices ?? []],
+      }) : next;
+    };
+    const take = (from: number, to: number, last: boolean) => {
+      if (to <= from) return;
+      const whole = from === 0 && last;
+      merge(this.feedNext(all.slice(from, to).join(" "), whole ? itemId : `${itemId}<${from}`, true, sure?.slice(from, to), context && { ...context, wordParts: undefined }));
+    };
+    let from = 0;
+    let due = this.matcher.committedIndex();
+    for (let at = 0; at < all.length; at += 1) {
+      const said = spellingSkeleton(normalizeQuranText(all[at]));
+      if (this.engine.strictHoldAt !== null) { this.back = null; break; }
+      if (this.back?.next !== undefined) {
+        const next = this.back.next;
+        const again = next < due && this.skeletonAt(next) === said ? next : next + 1 < due && this.skeletonAt(next + 1) === said ? next + 1 : null;
+        if (again !== null) {
+          merge(this.readAgain(again, all[at], itemId));
+          this.back = again + 1 < due ? { said: [], confidences: [], next: again + 1 } : null;
+          from = at + 1;
+          continue;
+        }
+        this.back = null;
+      }
+      if (this.skeletonAt(due) === said) { due += 1; continue; }
+      const places = this.placesBehind(said, due);
+      if (!places.length) break;
+      if (at + 1 === all.length) {
+        take(from, at, false);
+        // The words before it may have stopped him, or not have been taken yet: then it is judged with them.
+        if (this.engine.strictHoldAt !== null || this.matcher.committedIndex() !== due) { from = at; break; }
+        this.back = { said: [all[at]], confidences: [sure?.[at] ?? 1] };
+        const shown = result ?? this.unchanged();
+        return copyWith(shown, { diagnostics: { ...shown.diagnostics, repeatedPosition: true } });
+      }
+      const second = spellingSkeleton(normalizeQuranText(all[at + 1]));
+      const place = places.find((index) => index + 1 < due && this.skeletonAt(index + 1) === second);
+      if (place === undefined) break;
+      take(from, at, false);
+      if (this.engine.strictHoldAt !== null || this.matcher.committedIndex() !== due) { from = at; break; }
+      merge(this.readAgain(place, all[at], itemId));
+      this.back = { said: [], confidences: [], next: place + 1 };
+      from = at + 1;
+    }
+    take(from, all.length, true);
+    const taken: NativeRecitationMatch<W> = result ?? this.unchanged();
+    // A word that waited was read before, whatever became of it: only these words may be unknown.
+    return waiting && taken.diagnostics.unmatchedTokenCount > tokens.length
+      ? copyWith(taken, { diagnostics: { ...taken.diagnostics, unmatchedTokenCount: tokens.length } })
+      : taken;
+  }
+
+  private skeletonAt(index: number) {
+    const word = this.matcher.wordAt(index);
+    return word ? spellingSkeleton(word.normalizedText) : null;
+  }
+
+  /** Where, in this ayah or the one before, `said` was just read; nearest first. None when he may have left words out instead. */
+  private placesBehind(said: string, due: number): number[] {
+    if (!said) return [];
+    for (let index = due + 1; index <= due + AGAIN_AHEAD_WORDS; index += 1) if (this.skeletonAt(index) === said) return [];
+    const places: number[] = [];
+    let ayahs = 0;
+    for (let index = due - 1; index >= 0 && due - index <= AGAIN_WORDS; index -= 1) {
+      const word = this.matcher.wordAt(index);
+      if (!word) break;
+      if (index < due - 1 && word.verseKey !== this.matcher.wordAt(index + 1)?.verseKey && (ayahs += 1) > 1) break;
+      if (this.confirmedIndices.has(index) && this.skeletonAt(index) === said) places.push(index);
+    }
+    return places;
+  }
+
+  /** A word read once more: it corrects a mistake made on it, and moves nothing. */
+  private readAgain(index: number, heard: string, itemId: string): NativeRecitationMatch<W> {
+    const base = this.unchanged();
+    const live = {
+      ...(base.live ?? this.matcher.feed({ text: "", itemId: `${itemId}<`, isFinal: false })),
+      committedIndex: this.matcher.committedIndex(),
+      provisionalIndex: -1,
+      committedOps: [],
+      revisitOps: [{ kind: "match" as const, index, heard, cost: 0, confidence: 1 }],
+      confidence: 1,
+      stable: false,
+    };
+    const { changed } = this.engine.apply(live);
+    this.early.clear();
+    this.saying = null;
+    const states = changed.flatMap((at) => {
+      const word = this.matcher.wordAt(at);
+      return word ? [{ key: confirmedWordKey(word), state: this.engine.stateAt(at) }] : [];
+    });
+    this.lastResult = copyWith(base, { live, saying: null, earlyWords: [], diagnostics: { ...base.diagnostics, repeatedPosition: true }, changedWordStates: states, changedIndices: changed, ...this.sessionMaps() });
+    return this.lastResult;
+  }
+
+  /** The state as it stands, for words that change nothing. */
+  private unchanged(): NativeRecitationMatch<W> {
+    const base = this.lastResult ?? this.emptyResult();
+    return copyWith(base, { stable: false, changedWordStates: [], changedIndices: [], diagnostics: { ...base.diagnostics, unmatched: false, unmatchedTokenCount: 0 } });
+  }
+
+  private feedNext(text: string, itemId: string, isFinal: boolean, wordConfidences?: number[], context?: TranscriptContext): NativeRecitationMatch<W> {
     const eventKey = `${itemId}:${isFinal}:${text}`;
     if (eventKey === this.lastEvent && this.lastResult) {
-      return { ...this.lastResult, stable: false, changedWordStates: [], changedIndices: [] };
+      return copyWith(this.lastResult, { stable: false, changedWordStates: [], changedIndices: [] });
     }
     this.lastEvent = eventKey;
+    const opening = this.openingWords(text.split(" "), isFinal);
+    if (opening) {
+      text = text.split(" ").slice(opening).join(" ");
+      wordConfidences = wordConfidences?.slice(opening);
+      if (context?.wordParts) context = { ...context, wordParts: context.wordParts.slice(opening) };
+    }
     const committedBefore = this.matcher.committedIndex();
     const tokens = text.split(" ");
     const parts = isFinal && context?.wordParts?.length === tokens.length ? context.wordParts : null;
@@ -310,25 +487,45 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       const word = this.matcher.wordAt(index);
       if (word) changedWordStates.push({ key: confirmedWordKey(word), state: this.engine.stateAt(index) });
     }
-    this.lastResult = {
+    this.lastResult = copyWith<NativeRecitationMatch<W>>({
+      ...EMPTY_MAPS,
       current: live.current,
       reading: this.matcher.wordAt(this.readingIndex) ?? null,
       readingWords: this.readingIndex + 1,
       revealedWords: this.matcher.revealedSnapshot(),
-      confirmedWordKeys: this.confirmedKeys(),
       saying: this.sayingWord(),
-      wordFeedback: this.wordFeedback(),
+      earlyWords: [...this.early].flatMap((index) => this.matcher.wordAt(index) ?? []),
       changedWordStates,
       stopped: hold !== null,
       confidence: live.confidence,
       stable: live.stable,
       progressionWords: this.confirmedIndices.size,
       totalWords: this.words.length,
-      diagnostics: this.diagnostics(live, text, committedBefore),
+      diagnostics: { ...this.diagnostics(live, text, committedBefore), ...(opening && !text ? { unmatched: false } : {}) },
       live,
       changedIndices: [...changed],
-    };
+    }, this.sessionMaps());
     return this.lastResult;
+  }
+
+  /**
+   * How many of the words said are the basmala before the surah due next. It is not of the words
+   * followed, and «الرحمن الرحيم» in the second ayah of Fussilat would be taken for it, «حم» left out.
+   */
+  private openingWords(tokens: string[], isFinal: boolean) {
+    const due = this.matcher.wordAt(this.matcher.committedIndex());
+    if (this.engine.strictHoldAt !== null || !due || due.surah === 1 || due.ayah !== 1 || due.position !== 1) {
+      this.basmala = 0;
+      return 0;
+    }
+    let said = this.basmala;
+    let count = 0;
+    while (count < tokens.length && said < BASMALA.length && spellingSkeleton(normalizeQuranText(tokens[count])) === BASMALA[said]) {
+      said += 1;
+      count += 1;
+    }
+    if (isFinal && tokens.some(Boolean)) this.basmala = count === tokens.length ? said : 0;
+    return count;
   }
 
   /** One transcript through the matcher and the engine. */
@@ -405,7 +602,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       const stop = this.engine.strictHoldAt;
       if (stop === null) return;
       const mistake = this.engine.mistakeAt(stop);
-      const continuation = this.matcher.continuationAfter(stop, heard, mistake?.kind === "WRONG_WORD", this.taken);
+      const continuation = this.matcher.continuationAfter(stop, heard, mistake?.kind === "WRONG_WORD", this.taken) ?? this.pastCutWord(stop, heard);
       if (!continuation) return;
       this.sinceProgress = [];
       this.taken = 0;
@@ -432,6 +629,25 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       from = continuation.next;
       steps.push(this.step(said.join(" "), `${itemId}+${round}`, true, undefined, context));
     }
+  }
+
+  /**
+   * The word he was stopped on was the right one, or a letter away from it, perhaps misheard: once he reads
+   * the two words straight after it he is followed again, sooner than after another word.
+   */
+  private pastCutWord(stop: number, heard: string[]) {
+    const word = this.skeletonAt(stop);
+    const said = spellingSkeleton(this.engine.mistakeAt(stop)?.heard ?? "");
+    if (this.cut?.index !== stop && !(word && said && nearlySame(word, said))) return null;
+    const next = [stop + 1, stop + 2].map((index) => this.matcher.wordAt(index)?.normalizedText);
+    if (!next[0] || !next[1]) return null;
+    const [first, second] = [spellingSkeleton(next[0]), spellingSkeleton(next[1])];
+    for (let at = this.taken; at + 1 < heard.length; at += 1) {
+      if (spellingSkeleton(heard[at]) === first && spellingSkeleton(heard[at + 1]) === second) {
+        return { read: [stop + 1, stop + 2], missed: [], next: stop + 3, consumed: at + 2 };
+      }
+    }
+    return null;
   }
 
   /**
@@ -485,6 +701,11 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
    * mistakes) and the summary reflects exactly what the screen showed.
    */
   finish(): NativeRecitationSummary {
+    if (this.back?.said.length) {
+      const { said, confidences } = this.back;
+      this.back = null;
+      this.feedNext(said.join(" "), "end", true, confidences);
+    }
     this.engine.finalize();
     const summary: NativeRecitationSummary = {
       wordsRecited: this.confirmedIndices.size,
@@ -602,7 +823,45 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
   }
 
   private indexWords() {
-    this.words.forEach((word, index) => this.indexByKey.set(confirmedWordKey(word), index));
+    for (; this.indexed < this.words.length; this.indexed += 1) this.indexByKey.set(confirmedWordKey(this.words[this.indexed]), this.indexed);
+  }
+
+  /**
+   * How every word shows now, by `verseKey:position`. Only the words near the reader are listed,
+   * so a long session costs no more with each word; one further back is looked up when asked for.
+   */
+  shownStates(): ReadonlyMap<string, RecitationWordState> {
+    const committed = this.matcher.committedIndex();
+    const from = Math.max(0, committed - SHOWN_BEHIND);
+    const states = new ShownStates((key) => {
+      const index = this.indexByKey.get(key);
+      return index === undefined || index >= from ? undefined : this.shownState(index);
+    });
+    for (let index = from; index < committed + SHOWN_AHEAD; index += 1) {
+      const word = this.matcher.wordAt(index);
+      if (!word) break;
+      const state = this.shownState(index);
+      if (state) states.set(confirmedWordKey(word), state);
+    }
+    return states;
+  }
+
+  private shownState(index: number): RecitationWordState | undefined {
+    const state = this.engine.stateAt(index);
+    const unjudged = state === "UNREAD" || state === "EXPECTED";
+    if (this.early.has(index) && (unjudged || state === "HEARD_PENDING")) return "CORRECT";
+    return unjudged ? undefined : state;
+  }
+
+  /** The maps over every word of the session, built only when read: a long session would slow with each word. */
+  private sessionMaps(): Pick<NativeRecitationMatch<W>, "confirmedWordKeys" | "wordFeedback"> {
+    let keys: ReadonlySet<string> | null = null;
+    let feedback: ReadonlyMap<string, NativeWordFeedback> | null = null;
+    const build = { keys: () => this.confirmedKeys(), feedback: () => this.wordFeedback() };
+    return {
+      get confirmedWordKeys() { return keys ??= build.keys(); },
+      get wordFeedback() { return feedback ??= build.feedback(); },
+    };
   }
 
   private confirmedKeys() {

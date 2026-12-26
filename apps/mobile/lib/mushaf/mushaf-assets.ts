@@ -18,6 +18,7 @@ import type { MushafPageData } from "@workspace/tabyan-domain/mushaf-page-data";
 import { pageOfAyah } from "@workspace/tabyan-domain/mushaf-page-index";
 import { buildSearchIndex, type QuranSearchIndex, type SearchRow } from "@workspace/tabyan-domain/quran-search";
 import { normalizeQuranText } from "../recitation/quran-normalizer";
+import { recitedWords } from "@workspace/tabyan-domain/recited-words";
 import { setQuranVocabulary } from "../recitation/quran-vocabulary";
 import { apiOrigin } from "../trpc";
 import { openMushafPack, type MushafPack } from "./mushaf-pack";
@@ -182,7 +183,7 @@ const loadPageWords = memoized(async (page): Promise<MushafCanonicalWord[]> => {
   if (!isPageWords(data)) {
     throw new Error(`Quran words for page ${page} are not in the expected format`);
   }
-  return data.words.map((word) => ({ ...word, normalizedText: normalizeQuranText(word.displayText) }));
+  return recitedWords(data.words);
 });
 
 /**

@@ -1,6 +1,6 @@
 import type { CanonicalQuranWord as SharedCanonicalQuranWord } from "@workspace/tabyan-domain/quran-live-matcher";
 import { pageOfAyah } from "../mushaf/page-index";
-import { normalizeQuranText } from "./normalizer";
+import { recitedWords } from "@workspace/tabyan-domain/recited-words";
 
 export interface RecitationRange {
   surahId: number;
@@ -50,7 +50,7 @@ async function loadPage(page: number): Promise<CanonicalQuranWord[]> {
       if (data.version !== QURAN_TEXT_VERSION || data.page !== page || !Array.isArray(data.words)) {
         throw new Error(`بيانات كلمات القرآن للصفحة ${page} غير متوافقة`);
       }
-      return data.words.map((word) => ({ ...word, normalizedText: normalizeQuranText(word.displayText) }));
+      return recitedWords(data.words);
     })
     .catch((error) => {
       pageCache.delete(page);

@@ -11,6 +11,7 @@
     "./password-validation": "./src/password-validation.ts",
     "./countries": "./src/countries.ts",
     "./quran-normalizer": "./src/quran-normalizer.ts",
+    "./recited-words": "./src/recited-words.ts",
     "./quran-live-matcher": "./src/quran-live-matcher.ts",
     "./native-recitation-matcher": "./src/native-recitation-matcher.ts",
     "./recitation-state-engine": "./src/recitation-state-engine.ts",

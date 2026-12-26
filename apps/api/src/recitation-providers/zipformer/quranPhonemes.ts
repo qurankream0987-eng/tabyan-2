@@ -1,4 +1,5 @@
 import { normalizeQuranText } from "@workspace/tabyan-domain/quran-normalizer";
+import { recitedText } from "@workspace/tabyan-domain/recited-words";
 
 /** One ayah: its key, its words as the clients compare them, and the units heard in each. */
 export type PhonemeRow = [key: string, words: string[], units: number[][]];
@@ -14,6 +15,7 @@ const VOWELS = "َُِ";
 const LONG = "اۥۦ";
 /** Sounds reciters, and the model, tell apart least surely. */
 const CLOSE = ["سص", "زس", "تط", "دط", "ذز", "ذظ", "ثس", "ضظ", "ضد", "هح", "ءع", "قك", "غخ", "ءه", "نم", "ظز", "ثذ", "ءا"];
+const MISHEARD = ["لن", "رغ", "ثت", "ثف", "قط", "دذ"];
 
 interface Sound { letter: string; vowel: string }
 
@@ -63,8 +65,10 @@ export class QuranPhonemes {
     const wordOf: number[] = [];
     const starts: number[] = [];
     const seen = new Map<string, { text: string; units: number[] }>();
-    for (const [, words, sounds] of all) {
-      words.forEach((text, at) => {
+    for (const [ayah, words, sounds] of all) {
+      words.forEach((written, at) => {
+        // «ال ياسين» and «العظيم ۩» are one word said, as the clients wait for it.
+        const text = ayah ? recitedText(written) : written;
         const word = this.texts.push(text) - 1;
         starts.push(units.length);
         for (const id of sounds[at]) { units.push(id); wordOf.push(word); }
@@ -112,13 +116,33 @@ export class QuranPhonemes {
     return /^([اۥۦں۾]|نن|مم)/.test(this.names[id]);
   }
 
+  /** Whether the last unit is the noon of a tanween: not said at a stop, and melted into the next word otherwise. */
+  endsInTanween(word: number) {
+    const last = this.names[this.units[this.starts[word + 1] - 1]];
+    return !/[نم]$/.test(this.texts[word]) && /^([نںم۾]|(.)\2\2)/.test(last);
+  }
+
+  /** A ta marbuta is a faint ha at a stop, and a ta before a word. */
+  endsInTaMarbuta(word: number) {
+    return this.texts[word].endsWith("ة");
+  }
+
+  taMarbuta(id: number) {
+    return /^[هت]/.test(this.names[id]);
+  }
+
+  /** Consonants the model took one for the other in a correct recitation of the whole mushaf. */
+  misheard(a: number, b: number) {
+    return MISHEARD.some((pair) => pair.includes(this.names[a][0]) && pair.includes(this.names[b][0]));
+  }
+
   nasal(id: number) {
     return /^[نم]/.test(this.names[id]);
   }
 
-  /** A sound told only when it ends: a held one, or a noon or meem without a vowel. */
+  /** A sound told only when it ends: a held or merged one, or a noon, meem, waw or ya without a vowel («البيت»). */
   drawn(id: number) {
-    return this.held(id) || /^[نم]$/.test(this.names[id]);
+    return this.held(id) || /^(?:[نم]|و+|ي+)$|^(.)\1\1/.test(this.names[id]);
   }
 
   /** Every place these words are read in this order: the index of the first. */

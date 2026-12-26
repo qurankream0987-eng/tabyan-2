@@ -107,7 +107,7 @@ const EMPTY_MATCHER_DIAGNOSTICS: MatcherDiagnostics = {
 function earlySignature(judged: LiveJudgeResult | null) {
   if (!judged) return "";
   const { saying } = judged;
-  return `${judged.readingWords}:${judged.wordFeedback.size}:${saying ? `${saying.word.verseKey}:${saying.word.position}:${saying.part}:${saying.wrong ?? false}` : ""}`;
+  return `${judged.readingWords}:${judged.earlyWords?.length ?? 0}:${judged.live?.provisionalIndex ?? -1}:${saying ? `${saying.word.verseKey}:${saying.word.position}:${saying.part}:${saying.wrong ?? false}` : ""}`;
 }
 
 function traceAi(event: string, metadata: Record<string, unknown> = {}) {
@@ -307,7 +307,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     revealedWords: Map<string, number>;
     currentWord: CanonicalQuranWord | null;
     sayingWord?: { verseKey: string; position: number; part: number; wrong?: boolean } | null;
-    wordStates: Map<string, WordFeedbackState>;
+    wordStates: ReadonlyMap<string, WordFeedbackState>;
   }>({ revealedWords: new Map(), currentWord: null, wordStates: new Map() });
   // محرك حالات الكلمات/الأخطاء فوق الـ matcher؛ كلاهما يعيش خارج React state.
   const engineRef = useRef<RecitationStateEngine | null>(null);
@@ -972,7 +972,6 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     judged: LiveJudgeResult | null = null,
   ) => {
     const matcher = matcherRef.current;
-    const engine = engineRef.current;
     const revealedWords = rewound && matcher ? matcher.revealedSnapshot() : new Map(revealed);
     if (matcher) {
       for (const index of peekedRef.current) {
@@ -980,22 +979,11 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         if (word) revealedWords.set(word.verseKey, Math.max(revealedWords.get(word.verseKey) ?? 0, word.position));
       }
     }
-    const wordStates = new Map<string, WordFeedbackState>();
-    if (engine) {
-      for (const [key, state] of engine.visibleStates(true)) {
-        if (state === "HEARD_PENDING" || state === "CORRECT" || state === "POSSIBLE_ERROR" || state === "CONFIRMED_ERROR" || state === "CORRECTED" || state === "PEEKED" || state === "SKIPPED") {
-          wordStates.set(key, state);
-        }
-      }
-    }
     // كلمات سمعها نص جزئي كاملة كما كُتبت: عرض فقط، والنص النهائي وحده يحكم.
-    for (const [key, feedback] of judged?.wordFeedback ?? []) {
-      if (feedback !== "correct" || (wordStates.has(key) && wordStates.get(key) !== "HEARD_PENDING")) continue;
-      wordStates.set(key, "CORRECT");
-      const split = key.lastIndexOf(":");
-      const verseKey = key.slice(0, split);
-      revealedWords.set(verseKey, Math.max(revealedWords.get(verseKey) ?? 0, Number(key.slice(split + 1))));
+    for (const word of judged?.earlyWords ?? []) {
+      revealedWords.set(word.verseKey, Math.max(revealedWords.get(word.verseKey) ?? 0, word.position));
     }
+    const wordStates = judgeRef.current?.shownStates() as ReadonlyMap<string, WordFeedbackState> | undefined ?? new Map();
     const currentWord = rewound && matcher
       ? matcher.wordAt(matcher.committedIndex() - 1)
       : !sessionHiddenRef.current && judged?.reading ? judged.reading : current;

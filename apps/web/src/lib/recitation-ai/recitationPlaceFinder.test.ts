@@ -90,9 +90,7 @@ describe("following a reader who reads another place than the open one", () => {
       const at = state.judge.matcher.wordAt(state.judge.matcher.committedIndex() - 1);
       if (at?.verseKey !== said.at(-1)!.verseKey || state.judge.flaggedWords().length) wrong.push(`${surah} at ${at?.verseKey} moves ${state.moves.join(",")} flags ${state.judge.flaggedWords().map((f) => f.key + f.kind).join(",")}`);
     }
-    // Known, and older than the finder: after the basmala the judge briefly stops on «حم» of Fussilat,
-    // whose second ayah ends with the basmala's last two words.
-    expect(wrong).toEqual(["41 at 41:5 moves  flags 41:1:1corrected"]);
+    expect(wrong).toEqual([]);
   }, 120_000);
 
   it("tells surahs apart by their opening letters, whatever is misheard after them", () => {

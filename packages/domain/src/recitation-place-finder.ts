@@ -68,6 +68,7 @@ export class RecitationPlaceFinder {
       index.tokens[row].forEach((token, i) => {
         const at = this.words.length;
         const text = spellingSkeleton(token);
+        if (!/[ء-ي]/.test(text)) return; // The number of 2:181, and a mark in 27:26.
         this.words.push({ verseKey, surah, position: i + 1, page, text });
         this.indexByKey.set(`${verseKey}:${i + 1}`, at);
         if (!this.surahStart.has(surah)) this.surahStart.set(surah, at);
@@ -76,6 +77,10 @@ export class RecitationPlaceFinder {
         else this.places.set(text, [at]);
       });
     });
+  }
+
+  private get basmalaInside() {
+    return this.indexByKey.get("27:30:5");
   }
 
   /** Following starts again at another place (or a new session). */
@@ -195,6 +200,8 @@ export class RecitationPlaceFinder {
         return null;
       }
       if (at - run + 1 < BASMALA_WORDS) run -= BASMALA_WORDS - (at - run + 1);
+      // The basmala inside an-Naml, said before another surah («لا اقسم» sounds on like «الا تعلوا»).
+      if (at - run + 1 === this.basmalaInside) run -= BASMALA_WORDS;
       if (run > best) { second = best; best = run; end = at; }
       else if (run > second) second = run;
     }
