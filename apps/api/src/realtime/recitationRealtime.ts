@@ -12,7 +12,8 @@ import { SpeechmaticsStreamingProvider } from "../recitation-providers/Speechmat
 import { TarteelWhisperProvider } from "../recitation-providers/TarteelWhisperProvider";
 import { tarteelTranscriber } from "../recitation-providers/TarteelWhisperWorker";
 import { TILAWI_INPUT_SAMPLE_RATE_HZ, TilawiStreamingProvider } from "../recitation-providers/tilawi/TilawiStreamingProvider";
-import { decodeAdpcm, decodeMulaw, isRecitationAudioCodec, RECITATION_AUDIO_CODECS, type RecitationAudioCodec } from "@workspace/tabyan-domain/recitation-audio-codec";
+import { decodeAudioFrame, MAX_BASE64_AUDIO_CHARS } from "./recitationAudioFrame";
+import { isRecitationAudioCodec, RECITATION_AUDIO_CODECS, type RecitationAudioCodec } from "@workspace/tabyan-domain/recitation-audio-codec";
 import { sharedTilawiModel } from "../recitation-providers/tilawi/tilawiModel";
 import { NabrQrcSpeechProvider } from "../recitation-providers/NabrQrcSpeechProvider";
 import { NabrQrcOneShotTestGate } from "../recitation-providers/nabr-qrc-one-shot-test";
@@ -51,8 +52,6 @@ type ClientMessage =
   | { t: "close" };
 
 type AuthenticatedUser = { id: string };
-
-const MAX_BASE64_AUDIO_CHARS = 32 * 1024;
 
 /** PCM16 rate a provider is fed, which the client is told to send in the ready message. */
 function providerInputSampleRateHz(name: string) {
@@ -651,13 +650,19 @@ export function attachRecitationRealtime(server: Server) {
     ws.on("message", (raw, isBinary) => {
       lastClientMessageAt = Date.now();
       let message: ClientMessage;
+      /** Audio that came as a binary frame, decoded. */
+      let framePcm: Buffer | null = null;
       try {
         if (isBinary) {
           // One frame of compact audio. Decoded to the PCM16 every provider and the recorder take.
           if (!audioCodec) throw new Error("No audio codec was agreed");
           const frame = Array.isArray(raw) ? Buffer.concat(raw) : Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-          const samples = audioCodec === "adpcm" ? decodeAdpcm(frame) : decodeMulaw(frame);
-          message = { t: "audio", audio: Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength).toString("base64") };
+          framePcm = decodeAudioFrame(audioCodec, frame);
+          if (!framePcm) {
+            clientError(ws, "AUDIO_INVALID", "كتلة الصوت غير صالحة");
+            return;
+          }
+          message = { t: "audio", audio: "" };
         } else {
         const parsed: unknown = JSON.parse(String(raw));
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid message");
@@ -825,7 +830,11 @@ export function attachRecitationRealtime(server: Server) {
       }
 
       if (message.t === "audio") {
-        if (recorder && isSafeBase64Audio(message.audio)) recorder.append(message.audio);
+        // A frame is put in base64 only for a taker that needs it.
+        const base64Audio = framePcm && (recorder || !provider?.appendAudioPcm16)
+          ? framePcm.toString("base64")
+          : message.audio;
+        if (recorder && isSafeBase64Audio(base64Audio)) recorder.append(base64Audio);
         if (!provider?.isOpen()) {
           droppedAudioChunkCount += 1;
           if (droppedAudioChunkCount === 1 || droppedAudioChunkCount % 50 === 0) {
@@ -836,13 +845,13 @@ export function attachRecitationRealtime(server: Server) {
           }
           return;
         }
-        if (!isSafeBase64Audio(message.audio)) {
+        if (!framePcm && !isSafeBase64Audio(message.audio)) {
           clientError(ws, "AUDIO_INVALID", "كتلة الصوت غير صالحة");
           return;
         }
         audioChunkCount += 1;
         lastActivityAt = Date.now();
-        audioBytesCount += Math.floor(message.audio.length * 3 / 4);
+        audioBytesCount += framePcm ? framePcm.length : Math.floor(message.audio.length * 3 / 4);
         if (!receivedAudio) {
           receivedAudio = true;
           logger.info("recitation realtime first audio chunk received");
@@ -863,7 +872,8 @@ export function attachRecitationRealtime(server: Server) {
           audioChunkSentAt: Number.isFinite(message.timing?.audioChunkSentAt) ? message.timing?.audioChunkSentAt : undefined,
           backendAudioReceivedAt: Date.now(),
         };
-         provider.appendAudio(message.audio);
+        if (framePcm && provider.appendAudioPcm16) provider.appendAudioPcm16(framePcm);
+        else provider.appendAudio(base64Audio);
         return;
       }
       if (message.t === "commit") {

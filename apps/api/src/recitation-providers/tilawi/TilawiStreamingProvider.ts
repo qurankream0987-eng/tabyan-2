@@ -51,11 +51,14 @@ const VOICED_OVER_NOISE = 3;
 /**
  * The noise floor follows quieter chunks quickly and louder ones slowly: within
  * a few seconds for noise-level audio, and over about half a minute while the
- * reciter is heard, so steady recitation is never taken for a noisy room.
+ * reciter is heard, so steady recitation is never taken for a noisy room. It never
+ * stops rising, or a room noisy from the start would be decoded as speech for good,
+ * but stays below MAX_NOISE_FLOOR so soft endings of a long loud recitation are kept.
  */
 const NOISE_FALL = 0.7;
 const NOISE_RISE = 1.02;
 const NOISE_RISE_DURING_SPEECH = 1.002;
+const MAX_NOISE_FLOOR = 0.015;
 /** Shorter windows (a final flush right after a decode) hold no whole word. */
 const MIN_DECODE_SECONDS = 0.2;
 const VOICE_MARGIN_FRAMES = 2;
@@ -112,8 +115,9 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
   private failed = false;
   private connecting = false;
 
-  /** Model-rate samples kept for the next window; `audioStart` is the absolute index of audio[0]. */
-  private audio = new Float32Array(0);
+  /** Model-rate samples kept for the next window, as received; `audioStart` is the absolute index of the first. */
+  private chunks: Float32Array[] = [];
+  private audioLength = 0;
   private audioStart = 0;
   private decodedUntil = 0;
   /** Skipped silence moves the window forward even though no word settled. */
@@ -173,22 +177,23 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
 
   appendAudio(base64Audio: string) {
     if (!this.isOpen() || this.finalCommit) return;
-    const chunk = Buffer.from(base64Audio, "base64");
+    this.appendAudioPcm16(Buffer.from(base64Audio, "base64"));
+  }
+
+  appendAudioPcm16(pcm: Buffer) {
+    if (!this.isOpen() || this.finalCommit) return;
+    // Every message starts on a sample, so a stray last byte is dropped. Carried over
+    // to the next message it would shift all later audio by a byte, into noise.
+    const chunk = pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm;
     if (!chunk.length) return;
-    if (chunk.length % 2 !== 0) {
-      this.fail("Tilawi received a partial PCM16 sample");
-      return;
-    }
     this.events.onAudioForwarded?.(chunk.length);
     const samples = pcm16ToModelInput(chunk, this.inputSampleRateHz);
     const level = rms(samples);
     this.noiseFloor = level < this.noiseFloor
       ? this.noiseFloor * NOISE_FALL + level * (1 - NOISE_FALL)
-      : Math.min(level, this.noiseFloor * (level >= this.silenceRms() ? NOISE_RISE_DURING_SPEECH : NOISE_RISE));
-    const merged = new Float32Array(this.audio.length + samples.length);
-    merged.set(this.audio);
-    merged.set(samples, this.audio.length);
-    this.audio = merged;
+      : Math.min(MAX_NOISE_FLOOR, level, this.noiseFloor * (level >= this.silenceRms() ? NOISE_RISE_DURING_SPEECH : NOISE_RISE));
+    this.chunks.push(samples);
+    this.audioLength += samples.length;
     this.pump();
   }
 
@@ -202,7 +207,8 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
 
   close() {
     this.closed = true;
-    this.audio = new Float32Array(0);
+    this.chunks = [];
+    this.audioLength = 0;
   }
 
   isOpen() {
@@ -228,7 +234,7 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
   }
 
   private get audioEnd() {
-    return this.audioStart + this.audio.length;
+    return this.audioStart + this.audioLength;
   }
 
   private pump() {
@@ -238,7 +244,7 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
     if (!settleAll && newSamples < HOP_SECONDS * MODEL_SAMPLE_RATE_HZ) return;
 
     if (!settleAll && !this.itemHasPartial
-      && rms(this.audio, Math.max(0, this.decodedUntil - this.audioStart)) < this.silenceRms()) {
+      && rms(this.samplesFrom(this.decodedUntil)) < this.silenceRms()) {
       // Nothing is waiting to settle and the new audio is silent: skip the
       // decode and slide the context forward so the next window stays short.
       this.decodedUntil = this.audioEnd;
@@ -269,9 +275,31 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
   }
 
   private trimTo(absoluteSample: number) {
-    if (absoluteSample <= this.audioStart) return;
-    this.audio = this.audio.slice(absoluteSample - this.audioStart);
-    this.audioStart = absoluteSample;
+    while (this.chunks.length && this.audioStart < absoluteSample) {
+      const head = this.chunks[0];
+      const drop = Math.min(head.length, absoluteSample - this.audioStart);
+      if (drop === head.length) this.chunks.shift();
+      else this.chunks[0] = head.subarray(drop);
+      this.audioStart += drop;
+      this.audioLength -= drop;
+    }
+  }
+
+  /** A copy of the kept audio from an absolute sample to the newest one. */
+  private samplesFrom(absoluteSample: number): Float32Array {
+    let skip = Math.max(0, absoluteSample - this.audioStart);
+    const out = new Float32Array(Math.max(0, this.audioLength - skip));
+    let written = 0;
+    for (const chunk of this.chunks) {
+      if (skip >= chunk.length) {
+        skip -= chunk.length;
+        continue;
+      }
+      out.set(chunk.subarray(skip), written);
+      written += chunk.length - skip;
+      skip = 0;
+    }
+    return out;
   }
 
   private async decode(settle: "agreed" | "flush" | "all") {
@@ -281,7 +309,7 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
     const start = this.windowStart();
     this.trimTo(start);
     const end = this.audioEnd;
-    const window = this.audio.slice(0, end - start);
+    const window = this.samplesFrom(start);
     try {
       const startedAt = performance.now();
       const words = window.length >= MIN_DECODE_SECONDS * MODEL_SAMPLE_RATE_HZ

@@ -62,6 +62,8 @@ export interface SpeechRecognitionProvider {
   connect(): void;
   /** Accept one base64 audio chunk from the authenticated gateway. */
   appendAudio(base64Audio: string): void;
+  /** The same for audio already decoded to mono PCM16LE, sparing a base64 round trip. */
+  appendAudioPcm16?(pcm: Buffer): void;
   /** Flush the current provider segment when supported. */
   commit(finalize?: boolean, commitId?: string): void;
   /** Close sockets, workers, and other adapter-owned resources. */

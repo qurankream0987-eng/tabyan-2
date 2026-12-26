@@ -1,4 +1,5 @@
 import { AutoGain } from "./auto-gain";
+import { SpeechActivity } from "./speech-activity";
 import { SpeechFilter } from "./speech-filter";
 import {
   providerAcknowledgesFinalization,
@@ -84,6 +85,10 @@ export interface NativeMatcherLike {
 }
 
 const SOCKET_OPEN = 1;
+/** Providers told to settle what they heard at the reader's pauses, not on a timer that may cut a word. */
+const PAUSE_COMMIT_PROVIDERS = new Set(["tilawi"]);
+const PAUSE_COMMIT_SECONDS = 0.8;
+const PAUSE_CHECK_INTERVAL_MS = 200;
 /** Audio captured before the provider is ready is kept up to this long. */
 const MAX_PENDING_AUDIO_SECONDS = 20;
 /** Microphone restarts per session after digital silence; a phone that keeps cutting it off is not fought forever. */
@@ -171,6 +176,7 @@ export class NativeRecitationControllerCore {
   private pendingAudio: { samples: Float32Array; sampleRate: number }[] = [];
   /** Speech-band filter then automatic gain, on mono audio at the device rate. */
   private readonly condition: (samples: Float32Array, sampleRate: number) => Float32Array;
+  private readonly speech = new SpeechActivity();
   private pendingAudioSeconds = 0;
   /**
    * Audio the provider had but had not turned into a final transcript yet. A dropped socket
@@ -194,6 +200,8 @@ export class NativeRecitationControllerCore {
   /** The first stream succeeded, so a later drop is a transport blip rather than a failed start. */
   private acceptReconnect = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The connection dropped while paused: the gateway refuses a paused session, so it is opened again on resume. */
+  private reconnectOnResume = false;
   /** Attempts used on the current drop. Reset when a reconnect reaches streaming again. */
   private reconnectBurst = 0;
   /** Attempts used across the whole session. */
@@ -208,11 +216,19 @@ export class NativeRecitationControllerCore {
     private readonly runtime: NativeRecitationRuntime,
   ) {
     if (this.runtime.conditionAudio === false) {
-      this.condition = (samples) => samples;
+      this.condition = (samples, sampleRate) => {
+        this.speech.observe(samples, sampleRate);
+        return samples;
+      };
     } else {
       const filter = new SpeechFilter();
       const gain = new AutoGain();
-      this.condition = (samples, sampleRate) => gain.apply(filter.apply(samples, sampleRate));
+      this.condition = (samples, sampleRate) => {
+        const filtered = filter.apply(samples, sampleRate);
+        // Before the gain, which raises room noise to the level of speech.
+        this.speech.observe(filtered, sampleRate);
+        return gain.apply(filtered);
+      };
     }
   }
 
@@ -304,6 +320,8 @@ export class NativeRecitationControllerCore {
     }
     // onerror and onclose of one socket, or a drop while the next socket is dialing.
     if (this.reconnectTimer || this.readyReject) return;
+    // While paused nothing is retried, so resuming starts with a full set of attempts.
+    if (this.paused) this.reconnectBurst = 0;
     const delays = this.runtime.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS;
     const maxReconnects = this.runtime.maxReconnects ?? DEFAULT_MAX_RECONNECTS;
     if (!this.acceptReconnect || this.reconnectsUsed >= maxReconnects || this.reconnectBurst >= delays.length) {
@@ -320,6 +338,19 @@ export class NativeRecitationControllerCore {
     for (const chunk of [...this.unconfirmedAudio, ...waiting]) this.bufferAudio(chunk.samples, chunk.sampleRate);
     this.unconfirmedAudio = [];
     this.unconfirmedAudioSeconds = 0;
+    // The next provider never finalizes the dropped one's open items; left here they would
+    // keep confirmAudio from ever clearing the audio to send again.
+    for (const [id, item] of this.items) if (!item.final) this.items.delete(id);
+    if (this.paused) {
+      this.reconnectOnResume = true;
+      return;
+    }
+    this.scheduleReconnect();
+  }
+
+  private scheduleReconnect() {
+    this.reconnectOnResume = false;
+    const delays = this.runtime.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS;
     const delay = delays[this.reconnectBurst] ?? delays[delays.length - 1] ?? 0;
     this.reconnectBurst += 1;
     this.reconnectsUsed += 1;
@@ -601,38 +632,62 @@ export class NativeRecitationControllerCore {
       } catch (error) { this.loseConnection(safeError(error)); }
     }, this.runtime.keepaliveIntervalMs ?? RECITATION_KEEPALIVE_INTERVAL_MS);
     // Bound uninterrupted provider buffers without creating an automatic retry.
+    const atPauses = PAUSE_COMMIT_PROVIDERS.has(this.provider);
     this.commitTimer = setInterval(() => {
       if (this.closed || this.stopping || this.paused || !this.audioSinceCommit) return;
+      if (atPauses && !this.speech.takePause(PAUSE_COMMIT_SECONDS)) return;
       try {
         this.socket?.send(JSON.stringify({ t: "commit" }));
         this.audioSinceCommit = false;
       } catch (error) { this.loseConnection(safeError(error)); }
-    }, 5_000);
+    }, atPauses ? PAUSE_CHECK_INTERVAL_MS : 5_000);
     this.callbacks.onState?.(this.paused ? "paused" : "recording");
     this.feedback.ready();
   }
 
+  /** Whether the session can be paused or resumed: connected, or between two connections of it. */
+  private canPause() {
+    return !this.closed && !this.stopping && !!this.recorder
+      && (this.acceptReconnect || this.socket?.readyState === SOCKET_OPEN);
+  }
+
+  /** Also works while reconnecting, which then waits for resume(). */
   pause() {
-    if (this.closed || this.stopping || this.paused || !this.recorder || this.socket?.readyState !== SOCKET_OPEN) return false;
+    if (!this.canPause() || !this.recorder) return false;
+    if (this.paused) return true;
     try {
       this.recorder.pause();
       this.paused = true;
-      this.socket.send(JSON.stringify({ t: "commit" }));
-      this.audioSinceCommit = false;
-      this.callbacks.onState?.("paused");
-      return true;
     } catch (error) {
       this.fail(safeError(error));
       return false;
     }
+    this.callbacks.onState?.("paused");
+    if (this.streaming && this.socket?.readyState === SOCKET_OPEN) {
+      try {
+        this.socket.send(JSON.stringify({ t: "commit" }));
+        this.audioSinceCommit = false;
+      } catch (error) { this.loseConnection(safeError(error)); }
+    } else if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.reconnectBurst = 0;
+      this.reconnectOnResume = true;
+    } else if (this.acceptReconnect) {
+      // A connection still being opened is given up; its rejection leads to loseConnection().
+      this.detachLiveSocket();
+    }
+    return !this.closed;
   }
 
   resume() {
-    if (this.closed || this.stopping || !this.paused || !this.recorder || !this.socket || this.socket.readyState !== SOCKET_OPEN) return false;
+    if (!this.canPause() || !this.recorder) return false;
+    if (!this.paused) return true;
     try {
       this.recorder.resume();
       this.paused = false;
-      this.callbacks.onState?.("recording");
+      if (this.reconnectOnResume) this.scheduleReconnect();
+      else this.callbacks.onState?.(this.streaming ? "recording" : "reconnecting");
       return true;
     } catch (error) {
       this.fail(safeError(error));
