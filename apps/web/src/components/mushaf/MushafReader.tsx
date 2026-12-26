@@ -46,10 +46,11 @@ import {
   loadCanonicalWordsForRange,
   type CanonicalQuranWord,
 } from "@/lib/recitation-ai/canonicalWords";
-import { QuranLiveMatcher, type MatcherDiagnostics } from "@/lib/recitation-ai/QuranLiveMatcher";
+import type { MatcherDiagnostics, QuranLiveMatcher } from "@/lib/recitation-ai/QuranLiveMatcher";
+import { createLiveJudge, type LiveJudge, type LiveJudgeResult } from "@/lib/recitation-ai/liveJudge";
 import type { LiveRevealLatencyMetrics, TranscriptEvent } from "@/lib/recitation-ai/types";
 import { RollingSamples } from "@/lib/recitation-ai/latencyTelemetry";
-import { RecitationStateEngine, type RecitationSummary } from "@/lib/recitation-ai/recitationStateEngine";
+import type { RecitationStateEngine, RecitationSummary } from "@/lib/recitation-ai/recitationStateEngine";
 import { ConfirmedTabyanEventProjector } from "@/lib/recitation-ai/confirmedTabyanEventBridge";
 import { loadRecitationAiOptions, saveRecitationAiOptions, type RecitationAiOptions } from "@/lib/recitation-ai/recitationPreferences";
 import { deriveAiPhase, RECONNECT_DELAYS_MS, shouldAutoReconnect } from "@/lib/recitation-ai/aiSessionPhase";
@@ -98,6 +99,11 @@ const EMPTY_MATCHER_DIAGNOSTICS: MatcherDiagnostics = {
   provisionalRevealCount: 0, committedRevealCount: 0, provisionalRollbackCount: 0,
   trackingModeMatches: 0, recoveryModeEntries: 0, recoverySuccesses: 0, falseForwardJumps: 0, backtracks: 0,
 };
+
+/** ما يعرضه نص جزئي زيادةً على المحكوم به: لا يُعاد الرسم إلا إن تغيّر. */
+function earlySignature(judged: LiveJudgeResult | null) {
+  return judged ? `${judged.readingWords}:${judged.wordFeedback.size}` : "";
+}
 
 function traceAi(event: string, metadata: Record<string, unknown> = {}) {
   if (import.meta.env.DEV) console.info(`[TABYAN_AI_TRACE] ${event}`, metadata);
@@ -251,6 +257,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   // الخادم هو مصدر الحقيقة: لا يُفتح هذا المسار إلا عندما تكون أعلام
   // التسميع الحي مفعّلة ومزوّد ASR مهيأً في البيئة الحالية.
   const aiCanaryAvailable = rec.realtimeEnabled;
+  /** حَكَم التطبيق نفسه؛ matcherRef وengineRef جزآه. */
+  const judgeRef = useRef<LiveJudge | null>(null);
+  const shownEarlyRef = useRef("");
   const matcherRef = useRef<QuranLiveMatcher | null>(null);
   const matcherSessionIdRef = useRef<string | null>(null);
   const cuePlayerRef = useRef<RecitationCuePlayer | null>(null);
@@ -743,7 +752,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
           && matcherSessionIdRef.current === sessionId
           && !appendedMatcherPagesRef.current.has(nextPage)
         ) {
-          matcherRef.current.appendWords(nextPageWords);
+          judgeRef.current?.appendWords(nextPageWords);
           appendedMatcherPagesRef.current.add(nextPage);
           traceAi("NEXT_PAGE_MATCHER_CONTEXT_READY", {
             sourcePage,
@@ -794,24 +803,19 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     // موضع صحيح قبل startContext المتاح أو بعده. السياق لا يستبعد كلمات.
     const words = pageWords;
     if (!words.length) throw new Error("لم تُحمّل كلمات القرآن للنطاق المحدد");
-    matcherRef.current = new QuranLiveMatcher(
-      words,
-      options.mode === "general"
-        ? { generalPositionFollowing: true, ignoreOptionalBasmala: true }
-        : undefined,
-    );
-    const matcherForEngine = matcherRef.current;
-    engineRef.current = new RecitationStateEngine({
-      strict: aiOptionsRef.current.strict,
-      wordAt: (index) => matcherForEngine.wordAt(index),
-    });
+    // كلمات القرآن تفرّق بين كلمة خاطئة وسماع خاطئ؛ تعذّر تحميلها لا يمنع التسميع.
+    await loadQuranSearchIndex().catch(() => null);
+    const judge = createLiveJudge(words, { strict: aiOptionsRef.current.strict, hidden: sessionHiddenRef.current });
+    judgeRef.current = judge;
+    matcherRef.current = judge.matcher;
+    engineRef.current = judge.engine;
+    shownEarlyRef.current = "";
     confirmedEventProjectorRef.current.reset();
     if (options.mode === "general" && options.startVerseKey) {
-      const positioned = matcherRef.current.setStartPosition({
+      const positioned = judge.setStartPosition({
         verseKey: options.startVerseKey,
         wordPosition: options.startWordPosition,
       });
-      if (positioned) engineRef.current.setStart(matcherRef.current.committedIndex());
       traceAi("QURAN_MATCHER_START_POSITION", {
         startVerseKey: options.startVerseKey,
         startWordPosition: options.startWordPosition ?? null,
@@ -869,6 +873,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         setAiPreparing(false);
         return await startAiForSession(sessionId);
       } catch {
+        judgeRef.current = null;
         matcherRef.current = null;
         setAiRevealActive(false);
         traceAi("QURAN_MATCHER_PREPARE_FAILED");
@@ -929,6 +934,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     revealed: Map<string, number>,
     current: CanonicalQuranWord | null,
     rewound: boolean,
+    judged: LiveJudgeResult | null = null,
   ) => {
     const matcher = matcherRef.current;
     const engine = engineRef.current;
@@ -947,7 +953,17 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         }
       }
     }
-    const currentWord = rewound && matcher ? matcher.wordAt(matcher.committedIndex() - 1) : current;
+    // كلمات سمعها نص جزئي كاملة كما كُتبت: عرض فقط، والنص النهائي وحده يحكم.
+    for (const [key, feedback] of judged?.wordFeedback ?? []) {
+      if (feedback !== "correct" || wordStates.has(key)) continue;
+      wordStates.set(key, "CORRECT");
+      const split = key.lastIndexOf(":");
+      const verseKey = key.slice(0, split);
+      revealedWords.set(verseKey, Math.max(revealedWords.get(verseKey) ?? 0, Number(key.slice(split + 1))));
+    }
+    const currentWord = rewound && matcher
+      ? matcher.wordAt(matcher.committedIndex() - 1)
+      : !sessionHiddenRef.current && judged?.reading ? judged.reading : current;
     setLiveReveal({ revealedWords, currentWord, wordStates });
   }, []);
 
@@ -986,7 +1002,16 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     if (rec.phase !== "active" || !matcherRef.current) return;
     const matcher = matcherRef.current;
     live.markPipelineMilestone("matcherStartMs");
-    const match = matcher.feed(event);
+    const following = followModeRef.current;
+    const judged = following
+      ? null
+      : judgeRef.current?.feed(event.text, event.itemId, event.isFinal, event.wordConfidences, {
+          // جودة صوت غير موثوقة: المتابعة مستمرة، لكن لا يُؤكَّد أي خطأ اعتماداً عليها.
+          audioReliable: live.isAudioReliable(),
+          confirmationEligible: event.confirmationEligible,
+        }) ?? null;
+    // متابعة قارئ: الموضع فقط، بلا محرك أخطاء (القارئ ليس المستخدم).
+    const match = judged?.live ? { ...judged.live, stable: judged.stable } : matcher.feed(event);
     live.markPipelineMilestone("matcherEndMs");
     if (event.isFinal && aiOptionsRef.current.tashkeel) {
       // تجريبي: يقيس فقط هل يعيد المزوّد تشكيلاً أصلاً؛ لا يعلّم أي كلمة.
@@ -995,19 +1020,14 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       if (level !== tashkeelLevelRef.current) { tashkeelLevelRef.current = level; setTashkeelLevel(level); }
     }
     const engine = engineRef.current;
-    // جودة صوت غير موثوقة: المتابعة مستمرة، لكن لا يُؤكَّد أي خطأ اعتماداً عليها.
-    // متابعة قارئ: الموضع فقط، بلا محرك أخطاء (القارئ ليس المستخدم).
-    const engineUpdate = engine && !followModeRef.current ? engine.apply(match, {
-      audioReliable: live.isAudioReliable(),
-      confirmationEligible: event.confirmationEligible,
-    }) : null;
-    if (engine && engineUpdate) {
+    const changed = judged?.changedIndices ?? [];
+    if (engine && judged) {
       const confirmedEvents = confirmedEventProjectorRef.current.project(
         engine.eventLog(),
         (index) => matcher.wordAt(index),
       );
       feedbackRef.current?.observeConfirmed(confirmedEvents);
-      feedbackRef.current?.observeProgress(engineUpdate.changed, {
+      feedbackRef.current?.observeProgress([...changed], {
         stateAt: (index) => engine.stateAt(index),
         wordAt: (index) => matcher.wordAt(index),
       });
@@ -1017,8 +1037,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       strictHoldRef.current = holding;
       setStrictHoldActive(holding);
     }
-    const rewound = engineUpdate?.rewindTo != null && matcher.rewindTo(engineUpdate.rewindTo);
-    if (rewound) traceAi("STRICT_CORRECTION_HOLD", { rewindTo: engineUpdate?.rewindTo ?? null });
+    // الحَكَم أعاد الموضع إلى الكلمة الخاطئة بعد هذا الحدث.
+    const rewound = judged !== null && matcher.committedIndex() < match.committedIndex;
+    if (rewound) traceAi("STRICT_CORRECTION_HOLD", { rewindTo: matcher.committedIndex() });
     const now = performance.now();
     const matched = match.diagnostics.matcherMatchCount > matcherCountersRef.current.matches;
     const revealed = match.diagnostics.committedRevealCount > matcherCountersRef.current.reveals;
@@ -1061,8 +1082,11 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     }
     if (!match.stable) {
       // انتقال حالة (خطأ محتمل→مصحَّح بإعادة القراءة) قد يصل دون التزام جديد.
-      if (engineUpdate?.changed.length || rewound) {
-        publishLiveReveal(match.revealedWords, match.current, rewound);
+      // والكلمة التي اكتملت في نص جزئي تظهر مقروءةً قبل أن يحكم عليها النهائي.
+      const early = earlySignature(judged);
+      if (changed.length || rewound || early !== shownEarlyRef.current) {
+        shownEarlyRef.current = early;
+        publishLiveReveal(match.revealedWords, match.current, rewound, judged);
         requestAnimationFrame(() => {
           live.markPipelineMilestone("uiCommitMs");
           if (event.audioChunkSentAt !== undefined) {
@@ -1075,7 +1099,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     const matcherFinishedAt = performance.now();
     const matcherLatency = Math.max(0, matcherFinishedAt - (event.clientReceivedAt ?? event.receivedAt));
     latencySamplesRef.current.matcher.push(matcherLatency);
-    publishLiveReveal(match.revealedWords, match.current, rewound);
+    shownEarlyRef.current = earlySignature(judged);
+    publishLiveReveal(match.revealedWords, match.current, rewound, judged);
     test.onCommitted(match.committedIndex);
     const renderScheduledAt = performance.now();
     const renderedWord = match.current;
@@ -1197,6 +1222,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   useEffect(() => {
     if (!sessionActive && live.state !== "idle") live.cancel();
     if (!sessionActive && matcherRef.current) {
+      judgeRef.current = null;
       matcherRef.current = null;
       engineRef.current = null;
       matcherSessionIdRef.current = null;
@@ -1423,13 +1449,13 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       onNavigate(target);
     },
     installQuestionMatcher: (words, startIndex) => {
-      const matcher = new QuranLiveMatcher(words.slice(), { generalPositionFollowing: true, ignoreOptionalBasmala: true });
+      const judge = createLiveJudge(words, { strict: aiOptionsRef.current.strict, hidden: true });
       const start = words[startIndex];
-      matcher.setStartPosition({ verseKey: start.verseKey, wordPosition: start.position });
-      const engine = new RecitationStateEngine({ strict: aiOptionsRef.current.strict, wordAt: (index) => matcher.wordAt(index) });
-      engine.setStart(matcher.committedIndex());
-      matcherRef.current = matcher;
-      engineRef.current = engine;
+      judge.setStartPosition({ verseKey: start.verseKey, wordPosition: start.position });
+      judgeRef.current = judge;
+      matcherRef.current = judge.matcher;
+      engineRef.current = judge.engine;
+      shownEarlyRef.current = "";
       for (const word of words) {
         const list = canonicalPagesRef.current.get(word.page) ?? [];
         if (!list.length) canonicalPagesRef.current.set(word.page, words.filter((w) => w.page === word.page));

@@ -24,6 +24,8 @@ export interface TranscriptEvent {
   isFinal: boolean;
   /** ثقة المزود 0..1 إن توفرت */
   confidence?: number;
+  /** ثقة المتعرّف في كل كلمة من النص بالترتيب، إن وفرها. */
+  wordConfidences?: number[];
   /** طوابع كلمات إن وفرها المزود (ms من بداية الجلسة) */
   words?: { text: string; startMs?: number; endMs?: number; confidence?: number }[];
   /** زمن استلام الحدث (لقياس الكمون) */
