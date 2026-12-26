@@ -975,7 +975,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     }
     // كلمات سمعها نص جزئي كاملة كما كُتبت: عرض فقط، والنص النهائي وحده يحكم.
     for (const [key, feedback] of judged?.wordFeedback ?? []) {
-      if (feedback !== "correct" || wordStates.has(key)) continue;
+      if (feedback !== "correct" || (wordStates.has(key) && wordStates.get(key) !== "HEARD_PENDING")) continue;
       wordStates.set(key, "CORRECT");
       const split = key.lastIndexOf(":");
       const verseKey = key.slice(0, split);

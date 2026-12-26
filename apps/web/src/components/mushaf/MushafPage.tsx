@@ -276,8 +276,9 @@ function MushafPage({
                     ? recitation?.wordStates?.get(`${w.verseKey}:${w.position}`)
                     : undefined;
                   const saying = recitation?.sayingWord;
-                  // لا تُكشف حروف كلمة إلا حيث يكشف الوضع نفسه الكلمات تباعاً.
-                  const isSaying = !!saying && !feedback && w.type === 0
+                  // لا تُكشف حروف كلمة إلا حيث يكشف الوضع نفسه الكلمات تباعاً. و«سُمعت ولم تُحسم»
+                  // ليست حكماً، فلا تحجب الحروف؛ الخطأ والتلميح يحجبانها.
+                  const isSaying = !!saying && (!feedback || feedback === "HEARD_PENDING") && w.type === 0
                     && saying.verseKey === w.verseKey && saying.position === w.position
                     && (recitation.hideMode === "progressive_reveal" || recitation.hideMode === "visible_review");
 
