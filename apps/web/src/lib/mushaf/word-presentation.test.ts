@@ -5,7 +5,7 @@ describe("QCF word presentation", () => {
   it("uses maroon text only for the current AI word", () => {
     const style = getWordPresentationStyle(1, true, false);
 
-    expect(style).toMatchObject({ color: "var(--mushaf-current, var(--maroon))", opacity: 1 });
+    expect(style).toMatchObject({ color: "var(--mushaf-current, #1b5e94)", opacity: 1 });
     expect(style).not.toHaveProperty("background");
     expect(style).not.toHaveProperty("boxShadow");
   });

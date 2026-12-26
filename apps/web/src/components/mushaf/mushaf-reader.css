@@ -29,7 +29,8 @@
   --mushaf-shadow: 0 1px 2px rgba(76, 9, 27, 0.06), 0 12px 32px -14px rgba(76, 9, 27, 0.24);
   --mushaf-focus: color-mix(in srgb, var(--mushaf-orn) 72%, var(--mushaf-orn-accent));
   /* تغذية تبيان AI — تنسجم مع الحبر، لا ألوان محرر شيفرة */
-  --mushaf-current: var(--mushaf-primary);
+  /* أزرق حبر: بعيد عن أحمر الخطأ وأخضر المقروء وذهبي التلميح */
+  --mushaf-current: #1b5e94;
   --mushaf-correct: #2f6b4a;
   --mushaf-possible: #b7791f;          /* خط سفلي (عنصر غير نصي ≥ 3:1) */
   --mushaf-possible-text: #85560f;     /* نص تنبيه بنفس الدرجة اللونية ≥ 4.5:1 */

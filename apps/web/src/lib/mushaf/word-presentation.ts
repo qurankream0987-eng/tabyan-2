@@ -31,7 +31,7 @@ export interface WordPresentationStyle {
  */
 export type WordFeedbackState = "HEARD_PENDING" | "CORRECT" | "POSSIBLE_ERROR" | "CONFIRMED_ERROR" | "CORRECTED" | "PEEKED" | "SKIPPED";
 
-const CURRENT = "var(--mushaf-current, var(--maroon))";
+const CURRENT = "var(--mushaf-current, #1b5e94)";
 const ERROR = "var(--mushaf-error, var(--tby-feedback-error, #9f1d2b))";
 
 /**
@@ -43,7 +43,7 @@ const FEEDBACK: Record<WordFeedbackState, Partial<WordPresentationStyle>> = {
   HEARD_PENDING: {
     textDecorationLine: "underline",
     textDecorationStyle: "dotted",
-    textDecorationColor: "color-mix(in srgb, var(--mushaf-current, var(--maroon)) 55%, transparent)",
+    textDecorationColor: "color-mix(in srgb, var(--mushaf-current, #1b5e94) 55%, transparent)",
     textDecorationThickness: "1px",
   },
   CORRECT: {
