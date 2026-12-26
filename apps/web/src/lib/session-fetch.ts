@@ -2,7 +2,7 @@ import { authRevision, isWebLoginPending } from "./web-auth-runtime";
 
 const PUBLIC_AUTH = new Set([
   "auth.passwordLogin", "auth.studentPasswordLogin", "auth.adminLogin",
-  "auth.completeProfile", "auth.checkPhone",
+  "auth.completeProfile", "auth.guest", "auth.checkPhone",
   "auth.webauthnLoginOptions", "auth.webauthnLoginVerify",
 ]);
 

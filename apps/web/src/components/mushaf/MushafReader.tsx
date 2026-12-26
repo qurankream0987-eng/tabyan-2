@@ -80,7 +80,7 @@ import {
 import AssignmentSubmissionNotice, { type AssignmentSubmission } from "./AssignmentSubmissionNotice";
 import { trpc } from "@/providers/trpc";
 import { authStore } from "@/lib/auth";
-import { useMushafSignIn } from "@/lib/mushaf-only";
+import { ensureReciter, useMushafSignIn } from "@/lib/mushaf-only";
 import type { WordFeedbackState } from "@/lib/mushaf/word-presentation";
 import { readAccountStorage, writeAccountStorage } from "@/lib/account-storage";
 
@@ -870,6 +870,11 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     cuePlayerRef.current?.prepare();
     let sessionId: string;
     try {
+      if (signIn && !(await ensureReciter())) {
+        setStartingRecitation(false);
+        signIn();
+        return false;
+      }
       sessionId = await rec.startSession(request, hideMode);
     } catch (error) {
       setStartingRecitation(false);

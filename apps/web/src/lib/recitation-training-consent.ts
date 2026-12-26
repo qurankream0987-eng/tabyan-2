@@ -1,4 +1,5 @@
 import { trpcClient } from "./api";
+import { authStore } from "./auth";
 
 type Ask = (answer: (consented: boolean) => void) => void;
 let host: Ask | null = null;
@@ -18,7 +19,8 @@ export function registerTrainingConsentHost(ask: Ask): () => void {
  */
 export async function askTrainingConsentIfNeeded(): Promise<void> {
   const ask = host;
-  if (!ask) return;
+  // A guest gave no name or age to consent with: nothing of theirs is kept, so nothing is asked.
+  if (!ask || authStore.isGuest) return;
   let decided = true;
   try {
     decided = (await trpcClient.student.recitationTrainingConsent.query()).decided;

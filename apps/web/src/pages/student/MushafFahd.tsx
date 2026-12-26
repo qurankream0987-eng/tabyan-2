@@ -97,11 +97,13 @@ function useAssignmentFromUrl(accountId: string | null) {
 // ═══════════════════════════════════════════════════════════════════
 export default function MushafFahd() {
   const isDemo = authStore.isDemo;
+  const isGuest = authStore.isGuest;
   const meQuery = trpc.auth.me.useQuery(undefined, {
-    enabled: !isDemo && authStore.isLoggedIn,
+    enabled: !isDemo && !isGuest && authStore.isLoggedIn,
     staleTime: Infinity,
   });
-  const accountId = isDemo ? "demo" : (meQuery.data?.id ?? null);
+  // A guest stays "no account" here, so getting the pass does not remount the page under the recitation.
+  const accountId = isDemo ? "demo" : isGuest ? null : (meQuery.data?.id ?? null);
 
   // Where the reader is, kept while signing in changes the account under it.
   const place = useRef<number | null | undefined>(undefined);
@@ -111,6 +113,7 @@ export default function MushafFahd() {
 
 function MushafFahdAccount({ accountId, place }: { accountId: string | null; place: RefObject<number | null | undefined> }) {
   const signIn = useMushafSignIn();
+  const signedIn = authStore.isLoggedIn && !authStore.isGuest;
   const [tab, setTab]             = useState<"surahs" | "juz" | "bookmarks">("surahs");
   const [search, setSearch]       = useState("");
   // The Mushaf-only site opens on a page, not on the index.
@@ -249,11 +252,11 @@ function MushafFahdAccount({ accountId, place }: { accountId: string | null; pla
       {signIn && (
         <button
           type="button"
-          onClick={() => { if (authStore.isLoggedIn) void api.logout().finally(() => authStore.clear()); else signIn(); }}
+          onClick={() => { if (signedIn) void api.logout().finally(() => authStore.clear()); else signIn(); }}
           className="mx-auto flex items-center gap-2 rounded-full border border-burgundy/25 px-6 py-2.5 font-readex text-sm font-bold text-burgundy btn-press"
         >
           <Icon name="user" size={16} />
-          {authStore.isLoggedIn ? "تسجيل الخروج" : "تسجيل الدخول للتسميع"}
+          {signedIn ? "تسجيل الخروج" : "تسجيل الدخول"}
         </button>
       )}
 

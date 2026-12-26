@@ -9,6 +9,8 @@ const NAME_KEY = "tabyan_name";
 // SPLASH_KEY: الزائر رأى شاشة الترحيب. KNOWN_ACCOUNT_KEY: سبق تسجيل دخول حساب حقيقي على هذا الجهاز.
 const SPLASH_KEY = "tabyan.splashSeen";
 const KNOWN_ACCOUNT_KEY = "tabyan.knownAccount";
+// رمز حساب الزائر على الموقع التجريبي: تسميع بلا تسجيل، ولا يُعامَل كحساب.
+const GUEST_KEY = "tabyan.guestToken";
 const listeners = new Set<() => void>();
 
 function notifyAuthListeners() {
@@ -44,10 +46,16 @@ export const authStore = {
     // نجاح تسجيل الدخول/إنشاء الحساب = الحساب موجود فعلاً؛ لا ترحيب مجدداً على هذا الجهاز
     try {
       localStorage.setItem(SPLASH_KEY, "1");
-      if (!token.startsWith("demo-")) localStorage.setItem(KNOWN_ACCOUNT_KEY, "1");
+      if (!token.startsWith("demo-") && !this.isGuest) localStorage.setItem(KNOWN_ACCOUNT_KEY, "1");
     } catch { /* التخزين محظور */ }
     notifyAuthListeners();
   },
+  /** زائر يسمّع بلا تسجيل: للخادم حساب بلا اسم، وللواجهة ما زال زائراً. */
+  setGuest(token: string) {
+    localStorage.setItem(GUEST_KEY, token);
+    this.set(token, "student");
+  },
+  get isGuest() { return !!this.token && this.token === localStorage.getItem(GUEST_KEY); },
   setName(name: string) { localStorage.setItem(NAME_KEY, name); },
   clear() {
     advanceAuthRevision();

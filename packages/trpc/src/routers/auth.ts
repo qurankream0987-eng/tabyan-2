@@ -672,6 +672,25 @@ export const authRouter = createRouter({
       return { registered: existing.length > 0 };
     }),
 
+  /**
+   * The trial site only (TABYAN_GUEST_RECITATION=1): a nameless student account, so that a
+   * visitor can recite without signing up. It holds no personal data and nobody is notified.
+   */
+  guest: publicQuery.mutation(async ({ ctx }) => {
+    if (process.env.TABYAN_GUEST_RECITATION !== "1") {
+      throw new TRPCError({ code: "FORBIDDEN", message: "التسميع يحتاج إلى تسجيل الدخول" });
+    }
+    await enforceHourlyIpLimit(ctx, "guest_account_ip", 30);
+    const id = crypto.randomUUID();
+    const token = await db.transaction(async (tx) => {
+      await tx.insert(users).values({ id, fullName: "زائر", role: "student" });
+      await tx.insert(students).values({ userId: id });
+      await tx.insert(studentSettings).values({ id: crypto.randomUUID(), studentId: id });
+      return issueToken(id, "student", true, tx);
+    });
+    return { token, role: "student" as const };
+  }),
+
   completeProfile: publicQuery
     .input(z.object({
       phone: phoneSchema,
