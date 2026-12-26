@@ -15,7 +15,8 @@ type Tab = "surahs" | "juz" | "pages" | "bookmarks";
 interface Props {
   currentPage: number;
   bookmarks: number[];
-  onNavigate: (page: number) => void;
+  /** verseKey: أول آية من السورة المختارة */
+  onNavigate: (page: number, verseKey?: string) => void;
   onClose: () => void;
 }
 
@@ -38,7 +39,7 @@ export default function MushafIndexSheet({ currentPage, bookmarks, onNavigate, o
     [search]
   );
 
-  const go = (page: number) => { onNavigate(page); onClose(); };
+  const go = (page: number, verseKey?: string) => { onNavigate(page, verseKey); onClose(); };
 
   const tabs: { key: Tab; label: string }[] = [
     { key: "surahs",    label: "السور"    },
@@ -105,7 +106,7 @@ export default function MushafIndexSheet({ currentPage, bookmarks, onNavigate, o
                     <button
                       key={s.n}
                       type="button"
-                      onClick={() => go(s.startPage)}
+                      onClick={() => go(s.startPage, `${s.n}:1`)}
                       data-testid={`mushaf-index-surah-${s.n}`}
                       aria-current={isCurrent ? "page" : undefined}
                       className="tby-index-row w-full flex items-center gap-3 px-2 py-2.5 rounded-xl transition text-right"

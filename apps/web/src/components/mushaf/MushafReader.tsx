@@ -274,6 +274,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   const placeFinderRef = useRef<RecitationPlaceFinder | null>(null);
   /** نصوص نهائية تصل أثناء تحميل الموضع الجديد؛ null حين لا انتقال جارياً. */
   const movingFinalsRef = useRef<TranscriptEvent[] | null>(null);
+  /** نصوص نهائية بعد نهاية سورة، تنتظر معرفة السورة التي بدأت. */
+  const undecidedFinalsRef = useRef<TranscriptEvent[]>([]);
+  const replayingRef = useRef(false);
   const followStartIndexRef = useRef(0);
   const earlierPlacesRef = useRef<PlaceResults[]>([]);
   const cuePlayerRef = useRef<RecitationCuePlayer | null>(null);
@@ -823,6 +826,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     const searchIndex = await loadQuranSearchIndex().catch(() => null);
     placeFinderRef.current = options.mode === "general" && searchIndex ? new RecitationPlaceFinder(searchIndex) : null;
     movingFinalsRef.current = null;
+    undecidedFinalsRef.current = [];
     earlierPlacesRef.current = [];
     const judge = createLiveJudge(words, { strict: aiOptionsRef.current.strict, hidden: sessionHiddenRef.current });
     judgeRef.current = judge;
@@ -1037,10 +1041,13 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
 
   /** قرأ موضعاً غير المتابَع: تُفتح صفحته وتُحكم هناك الكلمات التي قالها منه. */
   const moveToPlace = useCallback(async (place: RecitationPlace, sessionId: string) => {
-    movingFinalsRef.current = [];
+    undecidedFinalsRef.current = [];
+    const finals: TranscriptEvent[] = [];
+    movingFinalsRef.current = finals;
     const words = await preloadRecitationPage(place.page).catch(() => null);
     const waiting = movingFinalsRef.current;
-    if (!waiting || matcherSessionIdRef.current !== sessionId || !placeFinderRef.current) return;
+    // موضع أحدث اختير أثناء التحميل يحلّ محل هذا.
+    if (!waiting || waiting !== finals || matcherSessionIdRef.current !== sessionId || !placeFinderRef.current) return;
     movingFinalsRef.current = null;
     placeFinderRef.current.reset();
     const judge = words?.length
@@ -1072,8 +1079,15 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         navDir.current = place.page > pageRef.current ? "next" : "prev";
         onNavigate(place.page);
       }
+      const expected: string[] = [];
+      for (let index = judge.matcher.committedIndex(); expected.length < 12; index += 1) {
+        const text = judge.matcher.wordAt(index)?.normalizedText;
+        if (!text) break;
+        expected.push(text);
+      }
+      live.noteExpected(expected);
       const now = performance.now();
-      handleTranscriptRef.current({
+      if (place.heard.length) handleTranscriptRef.current({
         text: place.heard.join(" "),
         itemId: `place-${place.verseKey}-${now}`,
         isFinal: true,
@@ -1082,7 +1096,22 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       });
     }
     for (const event of waiting) handleTranscriptRef.current(event);
-  }, [appendNextGeneralPage, onNavigate, preloadRecitationPage]);
+  }, [appendNextGeneralPage, live, onNavigate, preloadRecitationPage]);
+
+  /** اختار القارئ آية: أثناء الجلسة ينتقل التسميع إليها فوراً، وقبلها يبدأ منها. */
+  const chooseAyah = useCallback((target: number, verseKey?: string) => {
+    if (verseKey && sessionActive && rec.mode === "general" && rec.sessionId && placeFinderRef.current && !testActiveRef.current) {
+      void moveToPlace({ verseKey, position: 1, page: target, heard: [] }, rec.sessionId);
+      return;
+    }
+    if (verseKey && !sessionActive) {
+      const [surahId, ayahNum] = verseKey.split(":").map(Number);
+      setRecitePreset({ surahId, ayahNum });
+    }
+    go(target);
+  }, [go, moveToPlace, rec.mode, rec.sessionId, sessionActive]);
+  const chooseAyahRef = useRef(chooseAyah);
+  chooseAyahRef.current = chooseAyah;
 
   const handleTranscript = useCallback((event: TranscriptEvent) => {
     if (rec.phase !== "active" || !matcherRef.current) return;
@@ -1090,17 +1119,32 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       if (event.isFinal) movingFinalsRef.current.push(event);
       return;
     }
+    // انتهت سورة وبدأ غير التالية لها في المصحف: لا يُحكم على كلماتها حتى تُعرف سورتها.
+    if (!event.isFinal && undecidedFinalsRef.current.length) return;
     const matcher = matcherRef.current;
-    if (event.isFinal && placeFinderRef.current && matcherSessionIdRef.current && !testActiveRef.current) {
+    if (event.isFinal && !replayingRef.current && placeFinderRef.current && matcherSessionIdRef.current && !testActiveRef.current) {
       const next = engineRef.current?.strictHoldAt ?? matcher.committedIndex();
       const place = placeFinderRef.current.hear(event.text, {
         next: matcher.wordAt(next) ?? matcher.wordAt(next - 1),
+        atEnd: !matcher.wordAt(next),
         placed: next - followStartIndexRef.current,
         visiblePage: page,
       });
       if (place) {
         void moveToPlace(place, matcherSessionIdRef.current);
         return;
+      }
+      if (placeFinderRef.current.undecided) {
+        undecidedFinalsRef.current.push(event);
+        return;
+      }
+      const undecided = undecidedFinalsRef.current;
+      undecidedFinalsRef.current = [];
+      if (undecided.length) {
+        // لم تكن سورة أخرى: تُحكم الكلمات المؤجلة بترتيبها.
+        replayingRef.current = true;
+        try { for (const earlier of undecided) handleTranscriptRef.current(earlier); }
+        finally { replayingRef.current = false; }
       }
     }
     live.markPipelineMilestone("matcherStartMs");
@@ -1744,8 +1788,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       lastPointerRef.current = { x: e.clientX, y: e.clientY };
       pointers.add(e.pointerId);
       if (pointers.size > 1 || !e.isPrimary) { cancel(); return; }
-      // لا قائمة أثناء جلسة تسميع نشطة أو sheet مفتوح أو تكبير
-      if (sessionActiveRef.current || chromePinnedRef.current || testActiveRef.current) return;
+      // أثناء الجلسة ينقل الضغط المطوّل التسميع إلى الآية؛ ولا قائمة مع sheet مفتوح أو اختبار
+      if (chromePinnedRef.current || testActiveRef.current) return;
       startX = e.clientX; startY = e.clientY;
       cancel();
       timer = setTimeout(() => {
@@ -1754,7 +1798,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         const span = target instanceof Element ? target.closest("[data-verse]") : null;
         const verseKey = span?.getAttribute("data-verse");
         if (verseKey) {
-          setAyahMenu(verseKey);
+          if (sessionActiveRef.current) chooseAyahRef.current(pageRef.current, verseKey);
+          else setAyahMenu(verseKey);
           if (navigator.vibrate) navigator.vibrate(15);
         }
       }, 550);
@@ -2417,13 +2462,13 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         <MushafIndexSheet
           currentPage={page}
           bookmarks={bookmarks}
-          onNavigate={(p) => { go(p); closeSheet(); }}
+          onNavigate={(p, verseKey) => { chooseAyah(p, verseKey); closeSheet(); }}
           onClose={closeSheet}
         />
       )}
       {activeSheet === "search" && (
         <MushafSearchSheet
-          onNavigate={(p) => { go(p); closeSheet(); }}
+          onNavigate={(p, verseKey) => { chooseAyah(p, verseKey); closeSheet(); }}
           onClose={() => {
             if (voiceSearchActiveRef.current) void stopVoiceSearch();
             setVoiceSearch({ phase: "idle", results: [] });
@@ -2432,6 +2477,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
           }}
           onFollowFrom={rec.enabled ? (verseKey, targetPage) => {
             setVoiceSearch({ phase: "idle", results: [] });
+            if (sessionActive) { chooseAyah(targetPage, verseKey); return; }
             if (targetPage !== page) go(targetPage);
             setPendingFollowStart({ page: targetPage, verseKey });
           } : undefined}

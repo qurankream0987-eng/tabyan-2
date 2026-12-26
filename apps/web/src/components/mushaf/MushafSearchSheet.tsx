@@ -25,7 +25,8 @@ export interface VoiceSearchState {
 }
 
 interface Props {
-  onNavigate: (page: number) => void;
+  /** verseKey: الآية المختارة، حين يكون الاختيار آيةً أو سورة لا صفحة */
+  onNavigate: (page: number, verseKey?: string) => void;
   onClose: () => void;
   /** «ابدأ المتابعة من هنا» — يبدأ تلاوة متابعة من الآية */
   onFollowFrom?: (verseKey: string, page: number) => void;
@@ -43,6 +44,7 @@ interface RefResult {
   label: string;
   sub: string;
   page: number;
+  verseKey?: string;
 }
 
 /** نتيجة آية واحدة إن كانت (سورة، آية) صحيحة */
@@ -50,7 +52,7 @@ function ayahResult(surahN: number, ayahN: number): RefResult | null {
   const s = SURAHS[surahN - 1];
   if (!s || ayahN < 1 || ayahN > s.ayahs) return null;
   const page = pageOfAyah(surahN, ayahN);
-  return { type: "ayah", label: `${s.name} — الآية ${toArabicDigits(ayahN)}`, sub: `صفحة ${toArabicDigits(page)}`, page };
+  return { type: "ayah", label: `${s.name} — الآية ${toArabicDigits(ayahN)}`, sub: `صفحة ${toArabicDigits(page)}`, page, verseKey: `${surahN}:${ayahN}` };
 }
 
 function buildRefResults(qRaw: string): RefResult[] {
@@ -80,7 +82,7 @@ function buildRefResults(qRaw: string): RefResult[] {
   const lq = trimmed.toLowerCase();
   for (const s of SURAHS) {
     if (s.name.includes(trimmed) || s.englishName.toLowerCase().includes(lq) || String(s.n) === trimmed) {
-      results.push({ type: "surah", label: s.name, sub: `${toArabicDigits(s.ayahs)} آية · صفحة ${toArabicDigits(s.startPage)}`, page: s.startPage });
+      results.push({ type: "surah", label: s.name, sub: `${toArabicDigits(s.ayahs)} آية · صفحة ${toArabicDigits(s.startPage)}`, page: s.startPage, verseKey: `${s.n}:1` });
     }
     if (results.length >= 6) break;
   }
@@ -150,7 +152,7 @@ export default function MushafSearchSheet({ onNavigate, onClose, onFollowFrom, v
   const voiceActive = !!voice && (voice.state.phase === "starting" || voice.state.phase === "listening" || voice.state.phase === "searching");
   const shownQuranResults = voice && voice.state.phase !== "idle" ? voice.state.results : textResults;
   const texts = useAyahTexts(shownQuranResults);
-  const go = (page: number) => { onNavigate(page); onClose(); };
+  const go = (page: number, verseKey?: string) => { onNavigate(page, verseKey); onClose(); };
 
   return (
     <ReaderSheet title="بحث" onClose={onClose}>
@@ -203,7 +205,7 @@ export default function MushafSearchSheet({ onNavigate, onClose, onFollowFrom, v
           <ul className="space-y-px">
             {refResults.map((r, i) => (
               <li key={i}>
-                <button type="button" onClick={() => go(r.page)} className="tby-index-row w-full flex items-center gap-3 px-2 py-2.5 rounded-xl text-right">
+                <button type="button" onClick={() => go(r.page, r.verseKey)} className="tby-index-row w-full flex items-center gap-3 px-2 py-2.5 rounded-xl text-right">
                   <span className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 bg-[color-mix(in_srgb,var(--mushaf-primary)_9%,transparent)] text-[var(--mushaf-primary)]">
                     <Icon name={r.type === "surah" ? "books" : r.type === "ayah" ? "bookmark" : "file-text"} size={15} />
                   </span>
@@ -241,7 +243,7 @@ export default function MushafSearchSheet({ onNavigate, onClose, onFollowFrom, v
           <ul className="space-y-1.5">
             {shownQuranResults.map((r) => (
               <li key={r.verseKey} className="tby-sheet-card tby-search-result px-3 py-2.5">
-                <button type="button" onClick={() => go(r.page)} className="w-full text-right">
+                <button type="button" onClick={() => go(r.page, r.verseKey)} className="w-full text-right">
                   <span className="flex items-center justify-between gap-2">
                     <span className="font-readex text-[12px] font-bold" style={{ color: "var(--mushaf-primary)" }}>{surahAyah(r.verseKey)}</span>
                     <span className="tby-sheet-muted font-readex text-[11px]">صفحة {toArabicDigits(r.page)}</span>
@@ -251,7 +253,7 @@ export default function MushafSearchSheet({ onNavigate, onClose, onFollowFrom, v
                   </span>
                 </button>
                 <span className="flex gap-2 mt-1.5">
-                  <button type="button" onClick={() => go(r.page)} className="tby-chip h-9 px-3 rounded-full font-readex text-[12px] font-bold">
+                  <button type="button" onClick={() => go(r.page, r.verseKey)} className="tby-chip h-9 px-3 rounded-full font-readex text-[12px] font-bold">
                     فتح الموضع
                   </button>
                   {onFollowFrom && (

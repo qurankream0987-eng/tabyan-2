@@ -23,19 +23,29 @@ function reader(openPage: number, withFinder = true) {
   const finder = withFinder ? new RecitationPlaceFinder(index) : null;
   let start = 0;
   let item = 0;
+  let held: string[] = [];
   const open = (page: number) => new NativeQuranLiveMatcher(words.filter((word) => word.page === page || word.page === page + 1), {
     isQuranWord: (word: string) => vocabulary.has(word),
   });
-  const state = { page: openPage, judge: open(openPage), moves: [] as string[], left: [] as ReturnType<typeof closePlace>[] };
+  const state = { page: openPage, judge: open(openPage), moves: [] as string[], left: [] as ReturnType<typeof closePlace>[], waited: [] as number[] };
   const say = (list: string[]) => {
     for (const word of list) {
       const next = state.judge.engine.strictHoldAt ?? state.judge.matcher.committedIndex();
       const place = finder?.hear(word, {
         next: state.judge.matcher.wordAt(next) ?? state.judge.matcher.wordAt(next - 1),
+        atEnd: !state.judge.matcher.wordAt(next),
         placed: next - start,
         visiblePage: state.page,
       });
-      if (!place) { state.judge.feed(word, `i${item++}`, true, [0.95]); continue; }
+      if (!place) {
+        held.push(word);
+        if (finder?.undecided) continue;
+        for (const late of held) state.judge.feed(late, `i${item++}`, true, [0.95]);
+        held = [];
+        continue;
+      }
+      held = [];
+      state.waited.push(place.heard.length);
       state.left.push(closePlace(state.judge.engine));
       state.page = place.page;
       state.judge = open(place.page);
@@ -110,6 +120,47 @@ describe("following a reader who reads another place than the open one", () => {
     expect(state.left.flatMap((place) => place.ayahs).map((ayah) => ayah.verseKey)).toEqual(["1:1", "1:2", "1:3", "1:4", "1:5", "1:6", "1:7"]);
     expect(total.confirmedMistakes + total.correctedMistakes).toBe(0);
     expect(total.correctFirstTry).toBe(29 + 15 + 23);
+  });
+
+  it("after al-Fatiha goes to whichever surah is begun, from its first words and with no mistake", () => {
+    const wrong: string[] = [];
+    const waited: number[] = [];
+    for (const between of [[], ["امين"], BASMALA]) {
+      for (let surah = 1; surah <= 114; surah += 1) {
+        const { state, say } = reader(1);
+        const said = surah === 1 ? surahWords(1).slice(4) : surahWords(surah).slice(0, 24);
+        say(text(surahWords(1)));
+        say([...between, ...text(said)]);
+        waited.push(...state.waited);
+        const at = state.judge.matcher.wordAt(state.judge.matcher.committedIndex() - 1);
+        const flags = [...state.left.flatMap((place) => place.mistakes), ...state.judge.flaggedWords()];
+        if (at?.verseKey !== said.at(-1)!.verseKey || flags.length) wrong.push(`${between.length}/${surah} at ${at?.verseKey} moves ${state.moves.join(",")} flags ${JSON.stringify(flags)}`);
+      }
+    }
+    waited.sort((a, b) => a - b);
+    // Most surahs are known by two words; five were needed before.
+    expect(waited[waited.length >> 1]).toBeLessThanOrEqual(2);
+    expect(wrong).toEqual([]);
+  }, 120_000);
+
+  it("after a surah goes to an ayah inside another one", () => {
+    for (const [surah, ayah] of [[2, 255], [18, 10], [36, 12], [24, 35], [59, 22]]) {
+      const { state, say } = reader(1);
+      say(text(surahWords(1)));
+      say(text(words.filter((word) => word.surah === surah && (word.ayah === ayah || word.ayah === ayah + 1))));
+      expect(state.judge.matcher.wordAt(state.judge.matcher.committedIndex() - 1)?.verseKey).toBe(`${surah}:${ayah + 1}`);
+      expect(state.judge.flaggedWords()).toEqual([]);
+    }
+  });
+
+  it("goes on after the last surah, and still stops on a wrong first ayah of the next", () => {
+    const last = reader(604);
+    last.say(text(surahWords(114)));
+    last.say([...BASMALA, ...text(surahWords(67)).slice(0, 12)]);
+    expect(last.state.moves).toEqual(["114:1:1", "67:1:1"]);
+    const slip = reader(562);
+    slip.say(["تبارك", "الذي", "نبيه", "الملك"]);
+    expect(slip.state.judge.engine.strictHoldAt).not.toBeNull();
   });
 
   it("still stops a followed reader who skips an ayah or slips into another surah", () => {
