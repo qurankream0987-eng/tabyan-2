@@ -68,6 +68,20 @@ test("a word left out is not reported", () => {
   assert.deepEqual(read(say(sounds.filter((_, at) => at !== skipped)), words), words.filter((_, at) => at !== skipped));
 });
 
+test("a fast reading swallows sounds without mistakes, a whole word left out still shows", () => {
+  const { words, sounds } = ayah("36:8");
+  const paced = (seconds: number) => (units: HeardUnit[]) => units.map((unit, at) => ({ ...unit, at: at * seconds }));
+  const fast = paced(0.11);
+  const before = ayah("36:7");
+  const both = [...before.words, ...words];
+  const swallowed = say([...before.sounds, ...sounds.slice(1)]);
+  assert.deepEqual(read(fast(swallowed), both), both);
+  assert.deepEqual(read(paced(0.2)(swallowed), both), [...before.words, ...words.slice(1)], "measured: the missing word shows");
+  const gone = words.indexOf("اعناقهم");
+  assert.ok(gone > 0);
+  assert.deepEqual(read(fast(say(sounds.filter((_, at) => at !== gone))), words), words.filter((_, at) => at !== gone));
+});
+
 test("going back after a pause repeats only what was said again", () => {
   const { words, sounds } = ayah("67:1");
   assert.deepEqual(read(say([...sounds.slice(0, 4), "|", ...sounds.slice(2)]), words), [...words.slice(0, 4), ...words.slice(2)]);

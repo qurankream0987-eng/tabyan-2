@@ -40,6 +40,19 @@ const SURE_CONFIDENCE = 0.88;
 /** Log-probability gap at which a unit is surely not the other one. */
 const SURE_GAP = 4;
 const HISTORY_UNITS = 256;
+/**
+ * Sounds per second: a measured recitation stays under 5.6; past FAST the model starts to drop
+ * and blur sounds, and at FASTEST it does so all the time. Between them the evidence asked for
+ * a mistake grows, up to these.
+ */
+const FAST = 6;
+const FASTEST = 9.5;
+const PACE_UNITS = 16;
+const FAST_MARGIN = 1.5;
+const FAST_MISFIT = 0.25;
+/** A word this short may be swallowed whole in a fast recitation. */
+const SWALLOWED_UNITS = 4;
+const SWALLOWED_CONFIDENCE = 0.7;
 
 /** A word already left behind on some reading; `end === start` when none of it was heard. */
 interface Read { word: number; start: number; end: number; before: Read | null }
@@ -79,6 +92,7 @@ export class PhonemeReader {
   private expectedKey = "";
   /** Units before this one belong to words already settled. */
   private settledUntil = 0;
+  private settledWord = -1;
 
   constructor(private readonly quran: QuranPhonemes) {}
 
@@ -201,7 +215,12 @@ export class PhonemeReader {
     const { before, start } = this.readings[index];
     const from = this.settledUntil;
     const done: Read[] = [];
-    for (let read = before; read && read.end > from; read = read.before) if (read.start >= from) done.push(read);
+    for (let read = before; read; read = read.before) {
+      // A word swallowed right after the last settled one has no sounds of its own.
+      const swallowed = read.end === from && read.start === from && read.word === this.settledWord + 1;
+      if (read.end <= from && !swallowed) break;
+      if (read.start >= from) done.push(read);
+    }
     // A word settled at a pause may still get a trailing sound; it is not said again.
     const current = start >= from && this.count > from ? { word: this.quran.wordOf[this.positions[index]], start, end: this.count, before } : null;
     return { done: done.reverse(), current };
@@ -258,6 +277,7 @@ export class PhonemeReader {
       for (const part of text.split(" ")) out.push({ text: part, startSeconds, endSeconds, confidence });
     }
     this.settledUntil = read.end;
+    this.settledWord = read.word;
     // Readings that split the sounds elsewhere would say settled sounds twice.
     const keep = this.readings.map((reading, i) => ({ reading, position: this.positions[i] })).filter(({ reading, position }) => {
       if (reading.start >= read.end) return true;
@@ -316,20 +336,35 @@ export class PhonemeReader {
     return row[m];
   }
 
+  /** 0 for a measured recitation, up to 1 for the fastest, around the units ending at `end`. */
+  private haste(end: number) {
+    const last = Math.min(this.count, end + PACE_UNITS / 2) - 1;
+    const first = Math.max(this.dropped, last - PACE_UNITS);
+    if (last - first < PACE_UNITS / 2) return 0;
+    let seconds = 0;
+    // A pause is not slowness.
+    for (let at = first + 1; at <= last; at++) seconds += Math.min(0.3, this.unit(at).at - this.unit(at - 1).at);
+    return Math.min(1, Math.max(0, ((last - first) / seconds - FAST) / (FASTEST - FAST)));
+  }
+
   /** What was really said where the mushaf has this word. */
   private judge(read: Read): (ReadWord & { other: boolean })[] {
     const { quran } = this;
     const text = quran.texts[read.word];
     const length = read.end - read.start;
-    if (length <= 0) return [];
     const units = quran.unitsOf(read.word);
+    const haste = this.haste(read.end);
+    if (length <= 0) {
+      if (!haste || units.length > SWALLOWED_UNITS) return [];
+      return [{ ...this.word(text, read.start, read.end + 1, SWALLOWED_CONFIDENCE), other: false }];
+    }
     const onset = read.start === 0 || (this.unit(read.start - 1) && this.unit(read.start).at - this.unit(read.start - 1).at >= ONSET_SECONDS);
     const own = this.fit(read, units, Infinity, !!onset);
     let sum = 0;
     for (let at = read.start; at < read.end; at++) sum += this.unit(at)?.probability ?? 1;
     const mean = sum / length;
     const right = () => [{ ...this.word(text, read.start, read.end, Math.max(mean, 0.95 - own * 0.1)), other: false }];
-    const margin = onset ? ONSET_MARGIN : OTHER_WORD_MARGIN;
+    const margin = (onset ? ONSET_MARGIN : OTHER_WORD_MARGIN) + FAST_MARGIN * haste;
     if (own < margin) return right();
     // Barely begun, then left: the start of a word said again, not a word.
     if (length * 2 < units.length && length <= 2) return [];
@@ -342,7 +377,7 @@ export class PhonemeReader {
     // The word with others around it: "قال ... الله".
     const split = this.splitExtra(read, units, own);
     if (split) return split;
-    if (own <= 0.35 * units.length) return right();
+    if (own <= (0.35 + FAST_MISFIT * haste) * units.length) return right();
     const heard = Array.from({ length }, (_, i) => this.unit(read.start + i)?.id ?? quran.blank);
     const spelled = quran.spell(heard);
     return spelled.length >= 2 ? [{ ...this.word(spelled, read.start, read.end, mean * 0.8), other: true }] : [];
