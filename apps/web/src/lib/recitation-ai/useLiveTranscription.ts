@@ -245,7 +245,7 @@ const SPEECH_RMS_THRESHOLD = 0.02;
 const ACTIVE_SPEECH_STALL_MS = 5_000;
 const MAX_PARTIAL_ITEMS = 32;
 /** Worklet frames are 100 ms: keep up to 10 s captured before the provider is ready. */
-const MAX_PENDING_AUDIO_FRAMES = 100;
+const MAX_PENDING_AUDIO_FRAMES = 200;
 
 function traceAi(event: string, metadata: Record<string, unknown> = {}) {
   if (import.meta.env.DEV) console.info(`[TABYAN_AI_TRACE] ${event}`, metadata);
@@ -769,7 +769,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
         const frame = frameStats(samples);
         const now = performance.now();
         if (!pausedRef.current) {
-          const quality = qualityRef.current.observe(frame);
+          const quality = qualityRef.current.observeHalf(frame);
           if (quality.reliable !== audioReliableRef.current || quality.issue !== qualityIssueRef.current) {
             audioReliableRef.current = quality.reliable;
             qualityIssueRef.current = quality.issue;

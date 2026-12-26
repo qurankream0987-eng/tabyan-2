@@ -60,6 +60,8 @@ export class AudioQualityMonitor {
   private current: AudioQualityIssue | null = null;
   private cleanCount = 0;
   private evaluations = 0;
+  /** نصف إطار ينتظر نصفه: يصل الصوت كل 50ms والحدود هنا محسوبة على 100ms. */
+  private half: AudioFrameStats | null = null;
 
   reset() {
     this.rms.length = 0;
@@ -70,6 +72,17 @@ export class AudioQualityMonitor {
     this.current = null;
     this.cleanCount = 0;
     this.evaluations = 0;
+    this.half = null;
+  }
+
+  /** إطار ميكروفون من 50ms؛ كل اثنين يُحسبان إطاراً واحداً. */
+  observeHalf(frame: AudioFrameStats): AudioQualitySnapshot {
+    const first = this.half;
+    this.half = first ? null : frame;
+    return first ? this.observe({
+      rms: Math.sqrt((first.rms ** 2 + frame.rms ** 2) / 2),
+      clippedRatio: (first.clippedRatio + frame.clippedRatio) / 2,
+    }) : this.snapshot();
   }
 
   observe(frame: AudioFrameStats): AudioQualitySnapshot {

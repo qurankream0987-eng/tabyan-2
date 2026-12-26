@@ -5,7 +5,7 @@ describe("QCF word presentation", () => {
   it("uses maroon text only for the current AI word", () => {
     const style = getWordPresentationStyle(1, true, false);
 
-    expect(style).toMatchObject({ color: "var(--mushaf-current, #1b5e94)", opacity: 1 });
+    expect(style).toMatchObject({ color: "var(--mushaf-current, #0a66c2)", opacity: 1 });
     expect(style).not.toHaveProperty("background");
     expect(style).not.toHaveProperty("boxShadow");
   });
@@ -88,7 +88,8 @@ describe("the word being said", () => {
     const hidden = getSayingStyle(0.4, true);
     expect(hidden["--tby-said"]).toBe("0.4");
     expect(hidden.backgroundImage).toContain("transparent");
-    expect(getSayingStyle(0.4, false).backgroundImage).toContain("currentColor");
+    expect(getSayingStyle(0.4, false).backgroundImage).toContain("--mushaf-ink");
+    expect(getSayingStyle(1, true, false, true)["--tby-wash"]).toBe("0");
     expect(hidden.margin).toBe(`-${hidden.padding}`);
     for (const property of ["transform", "display", "width"]) expect(hidden).not.toHaveProperty(property);
   });

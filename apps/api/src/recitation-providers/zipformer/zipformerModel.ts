@@ -16,7 +16,7 @@ const CHUNK_FRAMES = 61;
 const SHIFT_FRAMES = 48;
 const SHIFT_SECONDS = SHIFT_FRAMES / 100;
 /** A look ahead of the next chunk needs this many of its frames, and as many new ones since the last look. */
-const PEEK_FRAMES = 8;
+const PEEK_FRAMES = 5;
 /**
  * When the reader falls silent inside a word the model often finishes it for him: «الحم», then
  * silence, is heard «الحمد» or even «الرحيم». A sound really said is within 20 dB of the voice

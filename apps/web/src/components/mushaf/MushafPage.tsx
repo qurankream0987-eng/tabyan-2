@@ -18,6 +18,7 @@ import { BASMALA_FONT_PAGE, BASMALA_GLYPHS, computePageLayout, LINE_COUNT, maxFo
 import { ensurePageFont, pageFontFamily } from "@/lib/mushaf/fonts";
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { buildPageLines, type MushafPageData, type LineWord } from "@/lib/mushaf/types";
+import { useSaidTrail } from "@/lib/mushaf/said-trail";
 import { getSayingStyle, getWordPresentationStyle, type WordFeedbackState } from "@/lib/mushaf/word-presentation";
 import { JUZ_LIST, SURAHS } from "@/lib/quran-data";
 import { vocalizedSurahTitle } from "@workspace/tabyan-domain/quran-surah-names";
@@ -125,6 +126,7 @@ function MushafPage({
   const paperH = heightProp ?? width / PAGE_ASPECT + PAGE_FRAME_INSET * 2;
   const height = paperH - PAGE_FRAME_INSET * 2;
   const family = pageFontFamily(data.p);
+  const saidTrail = useSaidTrail(recitation?.sayingWord, recitation?.wordStates);
   const lines = useMemo(() => buildPageLines(data), [data]);
   // The basmala is drawn with page 1's font; until it loads, Amiri stands in.
   const hasBasmala = lines.some((m) => m.kind === "basmalah");
@@ -283,6 +285,10 @@ function MushafPage({
                     && saying.verseKey === w.verseKey && saying.position === w.position
                     && (recitation.hideMode === "progressive_reveal" || recitation.hideMode === "visible_review");
 
+                  // كلمة فرغ منها القارئ للتو: يبلغ اللون آخرها ثم يهدأ، بدل أن تقفز إلى لونها الأخير.
+                  const isLeaving = !isSaying && w.type === 0 && opacity > 0 && (feedback === "CORRECT" || feedback === "HEARD_PENDING")
+                    && saidTrail.has(`${w.verseKey}:${w.position}`);
+
                   return (
                     <Fragment key={i}>
                       {i > 0 && <span style={{ fontSize: `${QCF_WORD_GAP}em` }}> </span>}
@@ -291,7 +297,9 @@ function MushafPage({
                         data-verse={w.verseKey}
                         data-pos={w.position}
                         data-type={w.type}
-                        style={isSaying ? getSayingStyle(saying.part, opacity === 0, saying.wrong) : getWordPresentationStyle(opacity, isCurrentWord, isAudioAyah, feedback)}
+                        style={isSaying ? getSayingStyle(saying.part, opacity === 0, saying.wrong)
+                          : isLeaving ? getSayingStyle(1, recitation?.hideMode === "progressive_reveal", false, true)
+                          : getWordPresentationStyle(opacity, isCurrentWord, isAudioAyah, feedback)}
                       >
                         {w.code}
                       </span>

@@ -5,7 +5,7 @@ class TabyanPcm24kProcessor extends AudioWorkletProcessor {
     this.targetRate = 24000;
     this.ratio = sampleRate / this.targetRate;
     this.offset = 0;
-    this.frame = new Int16Array(Math.round(this.targetRate / 10));
+    this.frame = new Int16Array(Math.round(this.targetRate / 20));
     this.index = 0;
     this.finishing = false;
     this.port.onmessage = (event) => {
@@ -31,7 +31,7 @@ class TabyanPcm24kProcessor extends AudioWorkletProcessor {
       if (this.index === this.frame.length) {
         const out = this.frame.buffer;
         this.port.postMessage(out, [out]);
-        this.frame = new Int16Array(Math.round(this.targetRate / 10));
+        this.frame = new Int16Array(Math.round(this.targetRate / 20));
         this.index = 0;
       }
       i += this.ratio;

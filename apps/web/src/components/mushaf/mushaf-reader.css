@@ -30,7 +30,7 @@
   --mushaf-focus: color-mix(in srgb, var(--mushaf-orn) 72%, var(--mushaf-orn-accent));
   /* تغذية تبيان AI — تنسجم مع الحبر، لا ألوان محرر شيفرة */
   /* أزرق حبر: بعيد عن أحمر الخطأ وأخضر المقروء وذهبي التلميح */
-  --mushaf-current: #1b5e94;
+  --mushaf-current: #0a66c2;
   --mushaf-correct: #2f6b4a;
   --mushaf-possible: #b7791f;          /* خط سفلي (عنصر غير نصي ≥ 3:1) */
   --mushaf-possible-text: #85560f;     /* نص تنبيه بنفس الدرجة اللونية ≥ 4.5:1 */
@@ -1982,6 +1982,9 @@
 
 /* مقدار ما نُطق من الكلمة الجارية (getSayingStyle)؛ مسجَّلة كي تتحرك بسلاسة. */
 @property --tby-said { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --tby-wash { syntax: "<number>"; inherits: false; initial-value: 0; }
+/* كلمة بدأ نطقها تمتلئ من أولها بدل أن تظهر حروفها دفعة. */
+@keyframes tby-say { from { --tby-said: 0; } }
 
 /* إطار السورة يرسم زخارفه كلها (SurahHeaderOrnament)؛ العنوان وحده فوقه داخل الخرطوشة. */
 .tby-surah-banner .tby-surah-cartouche { width: var(--sb-title-w, 56%); }

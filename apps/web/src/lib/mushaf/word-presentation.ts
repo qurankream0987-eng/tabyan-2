@@ -22,7 +22,12 @@ export interface WordPresentationStyle {
   WebkitTextStrokeColor?: string;
   padding?: string;
   margin?: string;
+  backgroundSize?: string;
+  backgroundPosition?: string;
+  backgroundRepeat?: string;
+  animation?: string;
   "--tby-said"?: string;
+  "--tby-wash"?: string;
 }
 
 /**
@@ -31,7 +36,7 @@ export interface WordPresentationStyle {
  */
 export type WordFeedbackState = "HEARD_PENDING" | "CORRECT" | "POSSIBLE_ERROR" | "CONFIRMED_ERROR" | "CORRECTED" | "PEEKED" | "SKIPPED";
 
-const CURRENT = "var(--mushaf-current, #1b5e94)";
+const CURRENT = "var(--mushaf-current, #0a66c2)";
 const ERROR = "var(--mushaf-error, var(--tby-feedback-error, #9f1d2b))";
 
 /**
@@ -43,7 +48,7 @@ const FEEDBACK: Record<WordFeedbackState, Partial<WordPresentationStyle>> = {
   HEARD_PENDING: {
     textDecorationLine: "underline",
     textDecorationStyle: "dotted",
-    textDecorationColor: "color-mix(in srgb, var(--mushaf-current, #1b5e94) 55%, transparent)",
+    textDecorationColor: "color-mix(in srgb, var(--mushaf-current, #0a66c2) 55%, transparent)",
     textDecorationThickness: "1px",
   },
   CORRECT: {
@@ -95,29 +100,48 @@ function prefersReducedMotion() {
 /** أبعد ما يمتد إليه رسم كلمة خارج عرضها. */
 const OVERHANG = "0.5em";
 
+/** ما يزيده التظليل عن عرض الكلمة من كل جانب. */
+const WASH = "0.12em";
+/** مدة انزلاق اللون إلى آخر حرف سُمع: تصل التحديثات كل 100–200ms، فتتصل الحركة ولا تتقطع. */
+const GLIDE_MS = 180;
+/** تبقى الكلمة المكتملة بلون المتابعة هذه المدة حتى يبلغ اللون آخرها ثم يهدأ. */
+export const SAID_TRAIL_MS = 320;
+
 /**
  * الكلمة أثناء نطقها: يمتلئ رسمها من اليمين بقدر ما قيل منها، والباقي بلون الصفحة أو مخفي.
  * رسم الكلمة في خط المصحف قطعة واحدة، فالحدّ تقريبي بنسبة الحروف.
  * الحشو يوسّع مساحة الطلاء فقط كي لا يُقصّ ما يمتد خارج عرض الكلمة (ذيل الواو)، والهامش
- * السالب المساوي له يلغيه، فلا يتحرك شيء في السطر.
+ * السالب المساوي له يلغيه، فلا يتحرك شيء في السطر. وخلف ما قيل تظليل خفيف يتحرك معه.
  * wrong: توقف القارئ أو أخطأ عند هذا الحرف؛ الأحمر على ما قاله، والخط تحت الكلمة كلها.
+ * leaving: اكتملت الكلمة ومضى القارئ؛ يتم اللون إلى آخرها ويخفت التظليل.
  */
-export function getSayingStyle(part: number, hidden: boolean, wrong = false): WordPresentationStyle {
-  const rest = hidden ? "transparent" : "currentColor";
+export function getSayingStyle(part: number, hidden: boolean, wrong = false, leaving = false): WordPresentationStyle {
+  const reduced = prefersReducedMotion();
+  const color = wrong ? ERROR : CURRENT;
+  const rest = hidden ? "transparent" : "var(--mushaf-ink, #000)";
   const edge = `${OVERHANG} + (100% - 2 * ${OVERHANG}) * var(--tby-said)`;
-  const paint = `linear-gradient(to left, ${wrong ? ERROR : CURRENT} calc(${edge} - 0.08em), ${rest} calc(${edge} + 0.08em))`;
+  const paint = `linear-gradient(to left, ${color} calc(${edge} - 0.04em), ${rest} calc(${edge} + 0.04em))`;
+  const tint = `rgb(${wrong ? "159 29 43" : "10 102 194"} / calc(var(--tby-wash) * 0.11))`;
+  const washEdge = `(2 * ${WASH} + (100% - 2 * ${WASH}) * var(--tby-said))`;
   return {
-    ...(wrong ? { ...FEEDBACK.CONFIRMED_ERROR, color: undefined, textUnderlineOffset: "0.35em" } : {}),
+    ...(wrong ? { ...FEEDBACK.CONFIRMED_ERROR, textUnderlineOffset: "0.35em" } : {}),
+    // يظهر لون الكلمة نفسه متى زال الطلاء، فيهدأ منه إلى لون ما تُلي بلا قفزة.
+    color,
     opacity: 1,
-    transition: prefersReducedMotion() ? "none" : "--tby-said 120ms linear",
-    backgroundImage: paint,
-    backgroundClip: "text",
-    WebkitBackgroundClip: "text",
+    transition: reduced ? "none" : `--tby-said ${GLIDE_MS}ms ease-out, --tby-wash ${SAID_TRAIL_MS}ms ease-in`,
+    animation: reduced || wrong ? "none" : `tby-say ${GLIDE_MS}ms ease-out`,
+    backgroundImage: `${paint}, linear-gradient(to left, transparent, ${tint} 0.2em, ${tint} calc(${washEdge} - 0.3em), transparent calc(${washEdge}))`,
+    backgroundSize: `100% 100%, calc(100% - 2 * ${OVERHANG} + 2 * ${WASH}) 1.35em`,
+    backgroundPosition: "center",
+    backgroundRepeat: "no-repeat",
+    backgroundClip: "text, border-box",
+    WebkitBackgroundClip: "text, border-box",
     WebkitTextFillColor: "transparent",
     WebkitTextStrokeColor: "transparent",
     padding: OVERHANG,
     margin: `-${OVERHANG}`,
     "--tby-said": String(Math.round(part * 100) / 100),
+    "--tby-wash": leaving ? "0" : "1",
   };
 }
 
