@@ -86,9 +86,10 @@ describe("Tabyan AI word feedback presentation", () => {
 describe("the word being said", () => {
   it("fills by how much was said, hides the rest in a hidden mode, and keeps the geometry", () => {
     const hidden = getSayingStyle(0.4, true);
-    expect(hidden["--tby-said"]).toBe("40%");
+    expect(hidden["--tby-said"]).toBe("0.4");
     expect(hidden.backgroundImage).toContain("transparent");
     expect(getSayingStyle(0.4, false).backgroundImage).toContain("currentColor");
-    for (const property of ["padding", "margin", "transform", "display", "width"]) expect(hidden).not.toHaveProperty(property);
+    expect(hidden.margin).toBe(`-${hidden.padding}`);
+    for (const property of ["transform", "display", "width"]) expect(hidden).not.toHaveProperty(property);
   });
 });

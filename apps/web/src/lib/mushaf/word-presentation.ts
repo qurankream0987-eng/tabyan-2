@@ -20,6 +20,8 @@ export interface WordPresentationStyle {
   WebkitBackgroundClip?: string;
   WebkitTextFillColor?: string;
   WebkitTextStrokeColor?: string;
+  padding?: string;
+  margin?: string;
   "--tby-said"?: string;
 }
 
@@ -90,13 +92,19 @@ function prefersReducedMotion() {
   }
 }
 
+/** أبعد ما يمتد إليه رسم كلمة خارج عرضها. */
+const OVERHANG = "0.5em";
+
 /**
  * الكلمة أثناء نطقها: يمتلئ رسمها من اليمين بقدر ما قيل منها، والباقي بلون الصفحة أو مخفي.
- * رسم الكلمة في خط المصحف قطعة واحدة، فالحدّ تقريبي بنسبة الحروف. طلاء فقط، لا هندسة.
+ * رسم الكلمة في خط المصحف قطعة واحدة، فالحدّ تقريبي بنسبة الحروف.
+ * الحشو يوسّع مساحة الطلاء فقط كي لا يُقصّ ما يمتد خارج عرض الكلمة (ذيل الواو)، والهامش
+ * السالب المساوي له يلغيه، فلا يتحرك شيء في السطر.
  */
 export function getSayingStyle(part: number, hidden: boolean): WordPresentationStyle {
   const rest = hidden ? "transparent" : "currentColor";
-  const paint = `linear-gradient(to left, ${CURRENT} calc(var(--tby-said) - 6%), ${rest} calc(var(--tby-said) + 6%))`;
+  const edge = `${OVERHANG} + (100% - 2 * ${OVERHANG}) * var(--tby-said)`;
+  const paint = `linear-gradient(to left, ${CURRENT} calc(${edge} - 0.08em), ${rest} calc(${edge} + 0.08em))`;
   return {
     opacity: 1,
     transition: prefersReducedMotion() ? "none" : "--tby-said 120ms linear",
@@ -105,7 +113,9 @@ export function getSayingStyle(part: number, hidden: boolean): WordPresentationS
     WebkitBackgroundClip: "text",
     WebkitTextFillColor: "transparent",
     WebkitTextStrokeColor: "transparent",
-    "--tby-said": `${Math.round(part * 100)}%`,
+    padding: OVERHANG,
+    margin: `-${OVERHANG}`,
+    "--tby-said": String(Math.round(part * 100) / 100),
   };
 }
 
