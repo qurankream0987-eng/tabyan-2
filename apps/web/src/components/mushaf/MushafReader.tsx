@@ -1155,6 +1155,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       backtracks: match.diagnostics.backtracks,
     });
 
+    // موقوف على خطأ: الصفحة تبقى حيث الكلمة المعلَّمة، لا حيث قفزت التلاوة.
+    if (rewound) return;
+
     if (match.current) rec.setCurrentPosition(match.current.verseKey);
 
     // GENERAL يتبع موضع القرآن الكنسي المستقر. corpus يبقى بنفس matcher
