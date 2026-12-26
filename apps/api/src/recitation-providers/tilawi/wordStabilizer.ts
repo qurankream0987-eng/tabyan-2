@@ -67,7 +67,7 @@ export class WordStabilizer {
   update(
     words: RecognizedWord[],
     windowEndSeconds: number,
-    settle: "agreed" | "flush" | "all",
+    settle: "display" | "agreed" | "flush" | "all",
     expected: readonly string[] = [],
   ) {
     const fresh = words.filter((word) => (word.startSeconds + word.endSeconds) / 2 >= this.settledUntil);
@@ -76,6 +76,9 @@ export class WordStabilizer {
       && fresh[0].startSeconds < this.settledUntil + ECHO_SECONDS) {
       fresh.shift();
     }
+
+    // For display only: nothing settles, and the next decode still agrees with the last judging one.
+    if (settle === "display") return { settled: [], pending: fresh };
 
     let count = settle === "all" ? fresh.length : 0;
     while (count < fresh.length) {

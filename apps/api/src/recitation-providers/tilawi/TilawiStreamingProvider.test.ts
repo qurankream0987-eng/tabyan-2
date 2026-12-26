@@ -275,14 +275,14 @@ test("a stray byte costs one sample, not the session or the alignment of later a
   const h = harness(model);
   h.provider.connect();
   await settle();
-  const pcm = Buffer.alloc(8_001);
-  for (let i = 0; i < 4_000; i++) pcm.writeInt16LE(8_192, i * 2);
+  const pcm = Buffer.alloc(9_601);
+  for (let i = 0; i < 4_800; i++) pcm.writeInt16LE(8_192, i * 2);
   h.provider.appendAudioPcm16(pcm);
   await settle();
-  h.provider.appendAudioPcm16(pcm.subarray(0, 8_000));
+  h.provider.appendAudioPcm16(pcm.subarray(0, 9_600));
   await settle();
   assert.deepEqual(h.errors, []);
-  assert.ok(model.windows[1].subarray(0, 8_000).every((sample) => sample === 0.25));
+  assert.ok(model.windows[1].subarray(0, 9_600).every((sample) => sample === 0.25));
 });
 
 test("a room noisy from the start is in time taken as silence, not decoded for good", async () => {
@@ -305,4 +305,42 @@ test("soft endings are still decoded after minutes of loud recitation without a 
   const before = model.calls;
   await h.feed(5, false, 1_600);
   assert.ok(model.calls > before);
+});
+
+/** 50 ms messages to a model that says whether another session is decoding. */
+async function halfChunks(busy: boolean) {
+  const model = Object.assign(new TimelineModel(TIMELINE), { isBusy: () => busy });
+  const h = harness(model);
+  h.provider.connect();
+  await settle();
+  const pcm = Buffer.from(chunk(), "base64");
+  const quiet = Buffer.from(chunk(true), "base64");
+  for (let i = 1; i <= 80; i++) {
+    model.heardUntilSeconds = i * 0.05;
+    const source = i <= 60 ? pcm : quiet;
+    h.provider.appendAudioPcm16(source.subarray(0, source.length / 2));
+    await settle();
+  }
+  const finals = h.transcripts.filter((event) => event.isFinal);
+  return { h, finals, stats: h.provider.stats() };
+}
+
+test("a free model refreshes the tail more often without changing what is settled", async () => {
+  const busy = await halfChunks(true);
+  const free = await halfChunks(false);
+  assert.equal(busy.stats.displayDecodes, 0, "a busy server decodes nothing extra");
+  assert.ok(free.stats.displayDecodes > 0);
+  assert.equal(free.stats.decodes - free.stats.displayDecodes, busy.stats.decodes, "words are judged as often as before");
+  assert.deepEqual(free.finals.map((event) => event.text), busy.finals.map((event) => event.text));
+  assert.deepEqual(busy.finals.map((event) => event.text).join(" "), "بسم الله الرحمن الرحيم");
+});
+
+test("a display decode settles nothing and leaves the agreement as it was", () => {
+  const word = (text: string, start: number, end: number) => ({ text, startSeconds: start, endSeconds: end, confidence: 1 });
+  const stabilizer = new WordStabilizer();
+  stabilizer.update([word("بسم", 0, 0.4)], 0.5, "agreed", ["بسم"]);
+  const shown = stabilizer.update([word("باسم", 0, 0.4)], 3, "display", ["بسم"]);
+  assert.deepEqual([shown.settled.length, shown.pending.length], [0, 1]);
+  const judged = stabilizer.update([word("باسم", 0, 0.4)], 1.5, "agreed", ["بسم"]);
+  assert.equal(judged.settled.length, 0, "a different word still needs a second judging decode");
 });

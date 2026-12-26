@@ -28,3 +28,15 @@ test("pauses are found again in a room that is noisy from the start", () => {
   hear(activity, 0.006, 1);
   expect(activity.takePause(0.8)).toBe(true);
 });
+
+test("pauses are found the same way in 50 ms chunks", () => {
+  const activity = new SpeechActivity();
+  const halves = (level: number, seconds: number) => {
+    for (let i = 0; i < Math.round(seconds * 20); i += 1) activity.observe(new Float32Array(800).fill(level), 16_000);
+  };
+  halves(0.05, 2);
+  halves(0.0003, 0.7);
+  expect(activity.takePause(0.8)).toBe(false);
+  halves(0.0003, 0.1);
+  expect(activity.takePause(0.8)).toBe(true);
+});

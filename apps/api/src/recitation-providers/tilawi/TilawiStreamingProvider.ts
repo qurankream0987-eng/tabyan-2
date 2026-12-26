@@ -17,11 +17,18 @@ function seconds(name: string, fallback: number) {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 /**
- * New audio needed before the next decode. A decode takes about 160 ms on four
- * threads, so a quarter second keeps the model busy about two thirds of the time
- * and the pointer at most a quarter second behind the audio before decoding.
+ * New audio needed before the next decode that may settle words. With the 100 ms messages clients
+ * used to send, a quarter second came to three of them; 0.3 s keeps that rhythm, and the number
+ * of reciters a server carries, for any message size.
  */
-const HOP_SECONDS = seconds("TABYAN_TILAWI_HOP_SECONDS", 0.25);
+const HOP_SECONDS = seconds("TABYAN_TILAWI_HOP_SECONDS", 0.3);
+/**
+ * While no other session is decoding, the words being said are decoded this often as well, for
+ * display only: such a decode sends the tail as a partial and settles nothing, so words are
+ * judged on the same HOP_SECONDS rhythm however often the tail is refreshed. A busy server
+ * skips them and serves as many reciters as before.
+ */
+const DISPLAY_HOP_SECONDS = Math.min(HOP_SECONDS, seconds("TABYAN_TILAWI_DISPLAY_HOP_SECONDS", 0.15));
 /**
  * Already-settled audio re-decoded in front of new audio, for acoustic context. The model
  * reads a word reliably only with a couple of words before it: on 287 whole ayahs, two
@@ -59,6 +66,8 @@ const NOISE_FALL = 0.7;
 const NOISE_RISE = 1.02;
 const NOISE_RISE_DURING_SPEECH = 1.002;
 const MAX_NOISE_FLOOR = 0.015;
+/** The factors above are per this much audio, whatever the size of the client's messages. */
+const NOISE_STEP_SECONDS = 0.1;
 /** Shorter windows (a final flush right after a decode) hold no whole word. */
 const MIN_DECODE_SECONDS = 0.2;
 const VOICE_MARGIN_FRAMES = 2;
@@ -120,10 +129,14 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
   private audioLength = 0;
   private audioStart = 0;
   private decodedUntil = 0;
+  /** End of the last decode that could settle words; display decodes do not move it. */
+  private judgedUntil = 0;
   /** Skipped silence moves the window forward even though no word settled. */
   private silenceUntilSeconds = 0;
   /** Background noise level of this session's audio (RMS per chunk). */
   private noiseFloor = 0.001;
+  private noiseEnergy = 0;
+  private noiseSamples = 0;
   private readonly stabilizer = new WordStabilizer();
   /** Folded later by the decoder. Empty: open search, no bias toward a place. */
   private preferred: string[] = [];
@@ -135,6 +148,7 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
 
   private readonly decodeMs: number[] = [];
   private readonly windowSeconds: number[] = [];
+  private displayDecodes = 0;
 
   private readonly itemPrefix = `tilawi-${randomUUID()}`;
   private itemSequence = 0;
@@ -188,13 +202,22 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
     if (!chunk.length) return;
     this.events.onAudioForwarded?.(chunk.length);
     const samples = pcm16ToModelInput(chunk, this.inputSampleRateHz);
-    const level = rms(samples);
-    this.noiseFloor = level < this.noiseFloor
-      ? this.noiseFloor * NOISE_FALL + level * (1 - NOISE_FALL)
-      : Math.min(MAX_NOISE_FLOOR, level, this.noiseFloor * (level >= this.silenceRms() ? NOISE_RISE_DURING_SPEECH : NOISE_RISE));
+    this.trackNoise(samples);
     this.chunks.push(samples);
     this.audioLength += samples.length;
     this.pump();
+  }
+
+  private trackNoise(samples: Float32Array) {
+    this.noiseEnergy += rms(samples) ** 2 * samples.length;
+    this.noiseSamples += samples.length;
+    if (this.noiseSamples < NOISE_STEP_SECONDS * MODEL_SAMPLE_RATE_HZ) return;
+    const level = Math.sqrt(this.noiseEnergy / this.noiseSamples);
+    this.noiseEnergy = 0;
+    this.noiseSamples = 0;
+    this.noiseFloor = level < this.noiseFloor
+      ? this.noiseFloor * NOISE_FALL + level * (1 - NOISE_FALL)
+      : Math.min(MAX_NOISE_FLOOR, level, this.noiseFloor * (level >= this.silenceRms() ? NOISE_RISE_DURING_SPEECH : NOISE_RISE));
   }
 
   /** A non-final commit means the client heard a pause: settle every word clear of the window edge. */
@@ -224,6 +247,7 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
     };
     return {
       decodes: this.decodeMs.length,
+      displayDecodes: this.displayDecodes,
       decodeMsP50: Math.round(quantile(this.decodeMs, 0.5)),
       decodeMsP90: Math.round(quantile(this.decodeMs, 0.9)),
       decodeMsMax: Math.round(quantile(this.decodeMs, 1)),
@@ -240,14 +264,17 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
   private pump() {
     if (this.decoding || !this.isOpen() || this.finalized) return;
     const settleAll = this.finalCommit !== null || this.flushRequested;
-    const newSamples = this.audioEnd - this.decodedUntil;
-    if (!settleAll && newSamples < HOP_SECONDS * MODEL_SAMPLE_RATE_HZ) return;
+    if (!settleAll && this.audioEnd - this.judgedUntil < HOP_SECONDS * MODEL_SAMPLE_RATE_HZ) {
+      this.pumpDisplay();
+      return;
+    }
 
     if (!settleAll && !this.itemHasPartial
-      && rms(this.samplesFrom(this.decodedUntil)) < this.silenceRms()) {
+      && rms(this.samplesFrom(this.judgedUntil)) < this.silenceRms()) {
       // Nothing is waiting to settle and the new audio is silent: skip the
       // decode and slide the context forward so the next window stays short.
       this.decodedUntil = this.audioEnd;
+      this.judgedUntil = this.audioEnd;
       this.silenceUntilSeconds = this.audioEnd / MODEL_SAMPLE_RATE_HZ;
       this.trimTo(this.windowStart());
       return;
@@ -265,6 +292,14 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
       }
       this.pump();
     });
+  }
+
+  /** Refreshes the unsettled tail between two judging decodes, when the model is free. */
+  private pumpDisplay() {
+    if (this.audioEnd - this.decodedUntil < DISPLAY_HOP_SECONDS * MODEL_SAMPLE_RATE_HZ) return;
+    if (this.model?.isBusy?.() !== false) return;
+    if (rms(this.samplesFrom(this.decodedUntil)) < this.silenceRms()) return;
+    void this.decode("display").then(() => this.pump());
   }
 
   private windowStart() {
@@ -302,7 +337,7 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
     return out;
   }
 
-  private async decode(settle: "agreed" | "flush" | "all") {
+  private async decode(settle: "display" | "agreed" | "flush" | "all") {
     const model = this.model;
     if (!model) return;
     this.decoding = true;
@@ -321,6 +356,8 @@ export class TilawiStreamingProvider implements SpeechRecognitionProvider {
       }
       if (!this.isOpen()) return;
       this.decodedUntil = end;
+      if (settle !== "display") this.judgedUntil = end;
+      else this.displayDecodes += 1;
       this.events.onAudioAccepted?.("local_transcription_result");
       this.events.onProviderEvent();
       const offsetSeconds = start / MODEL_SAMPLE_RATE_HZ;

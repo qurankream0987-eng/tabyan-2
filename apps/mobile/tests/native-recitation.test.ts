@@ -786,15 +786,18 @@ test("paused capture is stopped and the controller cannot silently reconnect", a
   assert.equal(rig.sockets.length, 1);
 });
 
+// 240 samples stand for 100 ms, so one chunk is one step of the gain.
+const RATE = 2_400;
+
 test("automatic gain raises quiet speech, leaves loud speech and never clips", async () => {
   const { AutoGain } = await import("../lib/recitation/auto-gain");
   const gain = new AutoGain();
   const peak = (samples: Float32Array) => Math.max(...Array.from(samples, Math.abs));
   let quiet = new Float32Array();
-  for (let chunk = 0; chunk < 30; chunk += 1) quiet = gain.apply(Float32Array.from({ length: 240 }, (_, i) => 0.06 * Math.sin(i / 5)));
+  for (let chunk = 0; chunk < 30; chunk += 1) quiet = gain.apply(Float32Array.from({ length: 240 }, (_, i) => 0.06 * Math.sin(i / 5)), RATE);
   assert.ok(peak(quiet) > 0.25, "quiet speech is raised");
   assert.ok(peak(quiet) <= 0.06 * 16 + 1e-6, "gain is bounded");
-  const loud = gain.apply(Float32Array.from({ length: 240 }, (_, i) => 0.9 * Math.sin(i / 5)));
+  const loud = gain.apply(Float32Array.from({ length: 240 }, (_, i) => 0.9 * Math.sin(i / 5)), RATE);
   assert.ok(peak(loud) <= 1, "loud speech never clips");
 });
 
@@ -803,10 +806,48 @@ test("automatic gain raises recitation under the breath above a quiet room", asy
   const gain = new AutoGain();
   const peak = (samples: Float32Array) => Math.max(...Array.from(samples, Math.abs));
   // A quiet room first, then a whisper at 1% of full scale.
-  for (let chunk = 0; chunk < 20; chunk += 1) gain.apply(Float32Array.from({ length: 240 }, (_, i) => 0.001 * Math.sin(i * 1.7)));
+  for (let chunk = 0; chunk < 20; chunk += 1) gain.apply(Float32Array.from({ length: 240 }, (_, i) => 0.001 * Math.sin(i * 1.7)), RATE);
   let whisper = new Float32Array();
-  for (let chunk = 0; chunk < 30; chunk += 1) whisper = gain.apply(Float32Array.from({ length: 240 }, (_, i) => 0.01 * Math.sin(i / 5)));
+  for (let chunk = 0; chunk < 30; chunk += 1) whisper = gain.apply(Float32Array.from({ length: 240 }, (_, i) => 0.01 * Math.sin(i / 5)), RATE);
   assert.ok(peak(whisper) > 0.1, "a whisper is raised well above its recorded level");
+});
+
+test("automatic gain is the same for 50 ms chunks as for 100 ms ones", async () => {
+  const { AutoGain } = await import("../lib/recitation/auto-gain");
+  // A quiet room, quiet recitation, then the room again, at 24 kHz.
+  const audio = Float32Array.from({ length: 24_000 * 12 }, (_, i) => (i < 48_000 || i > 216_000 ? 0.001 : 0.05) * Math.sin(i / 5));
+  const run = (size: number) => {
+    const gain = new AutoGain();
+    const out = new Float32Array(audio.length);
+    for (let at = 0; at < audio.length; at += size) out.set(gain.apply(audio.slice(at, at + size), 24_000), at);
+    return out;
+  };
+  const whole = run(2_400);
+  const halves = run(1_200);
+  const peakAt = (samples: Float32Array, second: number) => Math.max(...Array.from(samples.slice(second * 24_000, second * 24_000 + 2_400), Math.abs));
+  for (const second of [1, 4, 6, 8, 10, 11]) {
+    const ratio = peakAt(halves, second) / peakAt(whole, second);
+    assert.ok(ratio > 0.9 && ratio < 1.1, `second ${second}: ${ratio}`);
+  }
+});
+
+test("the time a word takes to show is measured from its end in the audio", async () => {
+  const { LatencyStats } = await import("../lib/recitation/latency-stats");
+  let now = 1_000;
+  const stats = new LatencyStats(() => now);
+  stats.connected();
+  stats.sent(2);
+  now += 40;
+  stats.matched(1, 1_800); // ended 200 ms before the newest audio, 40 ms ago
+  now += 12;
+  stats.drawn();
+  stats.drawn();
+  stats.matched(1, 1_000); // the same place again is not a new word
+  stats.matched(2, undefined); // an older server does not say where the word ends
+  stats.connected(); // a new connection counts its audio from zero
+  stats.sent(0.5);
+  stats.matched(3, 400);
+  assert.deepEqual(stats.summary(), { samples: 2, wordP50Ms: 100, wordP90Ms: 100, drawSamples: 1, drawP50Ms: 12, drawP90Ms: 12 });
 });
 
 test("speech filter keeps the speech band and removes hiss above it and DC below it", async () => {

@@ -26,6 +26,8 @@ export interface TilawiModelOptions {
 export interface Transcriber {
   /** 16 kHz mono float PCM -> words with frame positions inside that clip. */
   transcribe(audio: Float32Array, preferred?: readonly string[]): Promise<CtcWord[]>;
+  /** Whether any session is decoding now. Omitted: treated as busy, so nothing optional is decoded. */
+  isBusy?(): boolean;
 }
 
 /**
@@ -100,6 +102,10 @@ export class TilawiModel implements Transcriber {
     } finally {
       this.release();
     }
+  }
+
+  isBusy() {
+    return this.running > 0;
   }
 
   private acquire(): Promise<void> {

@@ -17,9 +17,11 @@ const MAX_GAIN = 16;
 const MIN_SPEECH_PEAK = 0.004;
 /** A chunk is speech when its peak is this many times the background noise. */
 const SPEECH_OVER_NOISE = 3;
-/** Per-chunk decay of the tracked speech level (~2 s for 100 ms chunks). */
+/** The factors below are per this much audio, whatever the size of the recorder's chunks. */
+const STEP_SECONDS = 0.1;
+/** Per-step decay of the tracked speech level (~2 s). */
 const LEVEL_RELEASE = 0.95;
-/** Fraction of the distance to the target gain covered per chunk. */
+/** Fraction of the distance to the target gain covered per step. */
 const GAIN_SMOOTHING = 0.3;
 /** The noise floor follows quieter chunks quickly and louder ones slowly (~5 s to double). */
 const NOISE_FALL = 0.5;
@@ -31,22 +33,33 @@ export class AutoGain {
   private level = 0.1;
   private gain = 1;
   private noise = 0.002;
+  /** Peaks of the last step's chunks, so half-size chunks are judged on the same stretch of audio. */
+  private recent: { peak: number; seconds: number }[] = [];
 
   /** Scales `samples` in place and returns them. */
-  apply(samples: Float32Array): Float32Array {
-    let peak = 0;
-    for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+  apply(samples: Float32Array, sampleRate = 24_000): Float32Array {
+    if (!samples.length) return samples;
+    let chunkPeak = 0;
+    for (const sample of samples) chunkPeak = Math.max(chunkPeak, Math.abs(sample));
+    const seconds = samples.length / sampleRate;
+    const steps = seconds / STEP_SECONDS;
+    this.recent.push({ peak: chunkPeak, seconds });
+    let kept = this.recent.reduce((sum, chunk) => sum + chunk.seconds, 0);
+    while (kept - this.recent[0].seconds >= STEP_SECONDS - 1e-6) kept -= this.recent.shift()!.seconds;
+    const peak = Math.max(...this.recent.map((chunk) => chunk.peak));
+    const release = LEVEL_RELEASE ** steps;
+    const fall = NOISE_FALL ** steps;
     const speech = peak >= Math.max(MIN_SPEECH_PEAK, this.noise * SPEECH_OVER_NOISE);
     if (speech) {
-      this.level = peak > this.level ? peak : this.level * LEVEL_RELEASE + peak * (1 - LEVEL_RELEASE);
+      this.level = peak > this.level ? peak : this.level * release + peak * (1 - release);
     }
     this.noise = peak < this.noise
-      ? this.noise * NOISE_FALL + peak * (1 - NOISE_FALL)
-      : Math.min(peak, this.noise * NOISE_RISE);
+      ? this.noise * fall + peak * (1 - fall)
+      : Math.min(peak, this.noise * NOISE_RISE ** steps);
     const target = Math.min(MAX_GAIN, Math.max(1, TARGET_PEAK / this.level));
-    this.gain += (target - this.gain) * GAIN_SMOOTHING;
+    this.gain += (target - this.gain) * (1 - (1 - GAIN_SMOOTHING) ** steps);
     // A sudden loud peak must not clip because the gain was raised for quiet speech.
-    const gain = Math.max(1, peak > 0 ? Math.min(this.gain, 1 / peak) : this.gain);
+    const gain = Math.max(1, chunkPeak > 0 ? Math.min(this.gain, 1 / chunkPeak) : this.gain);
     if (gain === 1) return samples;
     for (let index = 0; index < samples.length; index += 1) samples[index] *= gain;
     return samples;

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Image, Platform, StyleSheet, Text, View, type NativeSyntheticEvent, type TextLayoutEventData } from "react-native";
 import { SURAHS } from "@workspace/tabyan-domain/quran-surahs";
 import { vocalizedSurahTitle } from "@workspace/tabyan-domain/quran-surah-names";
@@ -9,6 +9,7 @@ import { JUZ_LIST } from "../../lib/mushaf/juz";
 import { SURAH_NAME_FONT_FAMILY, SURAH_TITLE_STRETCH, surahBannerLayout, surahNameGlyph } from "@workspace/tabyan-domain/surah-banner";
 import { useFonts } from "expo-font";
 import { SurahBannerArt } from "./surah-banner-art";
+import { inkOver, nextReveals, REVEAL_LEVELS, REVEAL_STEP_MS, sameInks } from "./word-reveal";
 import type { NativeWordFeedback } from "../../lib/recitation/native-recitation";
 
 /**
@@ -87,14 +88,22 @@ const HIDDEN = { color: MUSHAF_COLORS.paper } as const;
 // Glyph and background one colour: a solid block the size of the word.
 const HIDDEN_MISTAKE = { color: MUSHAF_COLORS.hiddenMistake, backgroundColor: MUSHAF_COLORS.hiddenMistake } as const;
 
+// One object per ink: a line is drawn again only when one of its words changes ink.
+const MARKER_INK = { color: MUSHAF_COLORS.marker } as const;
+const OUT_OF_RANGE_INK = { color: MUSHAF_COLORS.outOfRange } as const;
+const CURRENT_INK = { color: MUSHAF_COLORS.current } as const;
+const CORRECT_INK = { color: MUSHAF_COLORS.correct } as const;
+const PENDING_INK = { color: MUSHAF_COLORS.pending } as const;
+
 /**
  * During recitation each word keeps the page's heavier ink in its own colour, so coloured
  * feedback reads as clearly as the printed text (a black halo would darken it, and on a
  * hidden word would give it away).
  */
-function recitedInk(style: ReturnType<typeof wordStyle>) {
-  const color = (style && "color" in style ? style.color : undefined) ?? MUSHAF_COLORS.ink;
-  return [style, { textShadowColor: color, textShadowRadius: 0.4, textShadowOffset: { width: 0, height: 0 } }];
+function recitedInk(style: ReturnType<typeof wordStyle>, level?: number) {
+  const full = (style && "color" in style ? style.color : undefined) ?? MUSHAF_COLORS.ink;
+  const color = level === undefined ? full : inkOver(full, MUSHAF_COLORS.paper, level);
+  return [style, { color, textShadowColor: color, textShadowRadius: 0.4, textShadowOffset: { width: 0, height: 0 } }];
 }
 
 const lastRangeVerse = new WeakMap<ReadonlySet<string>, number>();
@@ -120,13 +129,13 @@ function wordStyle(word: LineWord, recitation: MushafRecitationState | undefined
     // words after what is loaded are the reader's next words, hidden like the rest (Al-Hashr
     // under the end of Al-Mujadila on page 545 showed in full until its text was loaded).
     if (recitation.plainOutside && recitation.showOtherSurahs && recitation.hideMode !== "visible_review" && isAfterRange(word.verseKey, recitation.rangeKeys)) {
-      return word.type === 0 ? HIDDEN : word.type === 1 ? { color: MUSHAF_COLORS.marker } : null;
+      return word.type === 0 ? HIDDEN : word.type === 1 ? MARKER_INK : null;
     }
-    return recitation.plainOutside ? null : { color: MUSHAF_COLORS.outOfRange };
+    return recitation.plainOutside ? null : OUT_OF_RANGE_INK;
   }
   // Ayah markers and pause marks stay visible as the reciter's reference; on a hidden page
   // the markers are gold, so the blank lines still read as a page of ayahs.
-  if (word.type !== 0) return word.type === 1 && recitation.hideMode !== "visible_review" ? { color: MUSHAF_COLORS.marker } : null;
+  if (word.type !== 0) return word.type === 1 && recitation.hideMode !== "visible_review" ? MARKER_INK : null;
   const key = `${word.verseKey}:${word.position}`;
   const feedback = recitation.wordFeedback.get(key);
   // Hidden words keep their glyphs (drawn in the paper colour), so the page never reflows as they appear.
@@ -141,12 +150,12 @@ function wordStyle(word: LineWord, recitation: MushafRecitationState | undefined
   const current = recitation.currentWord?.verseKey === word.verseKey
     && recitation.currentWord.position === word.position;
   // Mistakes stay visible on the current word; only a plain or correct word turns maroon.
-  if (current && (!feedback || feedback === "correct")) return { color: MUSHAF_COLORS.current };
+  if (current && (!feedback || feedback === "correct")) return CURRENT_INK;
   switch (feedback) {
     case "correct":
-      return { color: MUSHAF_COLORS.correct };
+      return CORRECT_INK;
     case "pending":
-      return { color: MUSHAF_COLORS.pending };
+      return PENDING_INK;
     case "mistake":
       return styles.mistake;
     case "skipped":
@@ -159,6 +168,67 @@ function wordStyle(word: LineWord, recitation: MushafRecitationState | undefined
       return null;
   }
 }
+
+type WordInk = ReturnType<typeof wordStyle>;
+
+/** How far each just-revealed word of a line has come to its own colour. */
+function useReveals(inks: readonly WordInk[]) {
+  const [seen, setSeen] = useState(inks);
+  const [running, setRunning] = useState<ReadonlyMap<number, number>>(() => new Map());
+  // Set while rendering, so a revealed word is never painted once in full and then dimmed.
+  if (seen !== inks) {
+    setSeen(inks);
+    const next = nextReveals(running, seen, inks, HIDDEN, HIDDEN_MISTAKE);
+    if (next.size || running.size) setRunning(next);
+  }
+  useEffect(() => {
+    if (!running.size) return;
+    const timer = setTimeout(() => {
+      setRunning(new Map([...running].map(([index, step]) => [index, step + 1] as const).filter(([, step]) => step < REVEAL_LEVELS.length)));
+    }, REVEAL_STEP_MS);
+    return () => clearTimeout(timer);
+  }, [running]);
+  return running;
+}
+
+/** One line's words. A page has about 130; a word that changes redraws only its own line. */
+const WordLine = memo(function WordLine({ words, inks, family, fontSize, lineHeight, recited, onPressVerse, onLaidOut }: {
+  words: readonly LineWord[];
+  inks: readonly WordInk[];
+  family: string;
+  fontSize: number;
+  lineHeight?: number;
+  recited: boolean;
+  onPressVerse?: (verseKey: string) => void;
+  onLaidOut: (event: NativeSyntheticEvent<TextLayoutEventData>) => void;
+}) {
+  const reveals = useReveals(inks);
+  return (
+    <Text allowFontScaling={false} onTextLayout={onLaidOut} style={[styles.wordLine, { fontFamily: family, fontSize }, lineHeight === undefined ? null : { lineHeight }, recited ? null : styles.boldInk]}>
+      {words.map((word, index) => {
+        const step = reveals.get(index);
+        return [
+          // A narrower gap than the font's space, as on the printed page (QCF_WORD_GAP).
+          index > 0 ? <Text key={`g${index}`} style={{ fontSize: fontSize * QCF_WORD_GAP }}> </Text> : null,
+          <Text
+            key={`${word.verseKey}:${word.position}`}
+            style={recited ? recitedInk(inks[index], step === undefined ? undefined : REVEAL_LEVELS[step]) : inks[index]}
+            onPress={onPressVerse ? () => onPressVerse(word.verseKey) : undefined}
+          >
+            {word.code}
+          </Text>,
+        ];
+      })}
+    </Text>
+  );
+}, (before, after) => before.words === after.words
+  && before.family === after.family
+  && before.fontSize === after.fontSize
+  && before.lineHeight === after.lineHeight
+  && before.recited === after.recited
+  && before.onPressVerse === after.onPressVerse
+  && before.onLaidOut === after.onLaidOut
+  && sameInks(before.inks, after.inks));
 
 /**
  * One Mushaf page drawn with its own QCF v2 font on the printed 15-line grid,
@@ -234,13 +304,13 @@ function MushafPage({
   const fontSize = measured && widest > 0
     ? Math.min((Math.min(width * (plain ? 0.9 : 0.94), width - 2 * LINE_PADDING - 2) * MEASURE_SIZE * fitScale) / widest, fillWidth ? Infinity : maxFontSizeFor(layout.variant, height))
     : 0;
-  function onLineLaidOut(event: NativeSyntheticEvent<TextLayoutEventData>) {
+  const onLineLaidOut = useCallback((event: NativeSyntheticEvent<TextLayoutEventData>) => {
     if (event.nativeEvent.lines.length <= 1) return;
     setFit((previous) => {
       const scale = previous.page === data.p && previous.width === width ? previous.scale : 1;
       return scale <= MIN_FIT_SCALE ? previous : { page: data.p, width, scale: Math.max(MIN_FIT_SCALE, scale * 0.98) };
     });
-  }
+  }, [data.p, width]);
 
   // fillWidth sets an opening page's short lines larger than its printed grid allows, so its rows
   // are spaced for that size, and the paper ends below them instead of keeping the printed height.
@@ -266,10 +336,11 @@ function MushafPage({
 
   // While reciting, only the surah(s) of the range are drawn: the end of a surah does not show
   // the next one's title, basmala and opening lines (nor a beginning, the previous one's end).
+  const rangeKeys = recitation?.showOtherSurahs ? undefined : recitation?.rangeKeys;
   const rangeSurahs = useMemo(() => {
-    if (!recitation || recitation.showOtherSurahs || recitation.rangeKeys.size === 0) return null;
-    return new Set([...recitation.rangeKeys].map((key) => Number(key.split(":")[0])));
-  }, [recitation]);
+    if (!rangeKeys || rangeKeys.size === 0) return null;
+    return new Set([...rangeKeys].map((key) => Number(key.split(":")[0])));
+  }, [rangeKeys]);
   const lineSurah = (line: MushafLineModel): number | undefined => {
     if (line.kind === "surah-header") return line.surahNumber;
     if (line.kind === "words") return line.words?.[0]?.chapter;
@@ -367,19 +438,16 @@ function MushafPage({
         }
         return (
           <View key={`l-${line.line}`} style={[styles.row, { top, height: wordRowH }]}>
-            <Text allowFontScaling={false} onTextLayout={onLineLaidOut} style={[styles.wordLine, { fontFamily: family, fontSize }, lineBox, recitation ? null : styles.boldInk]}>
-              {line.words!.map((word, index) => [
-                // A narrower gap than the font's space, as on the printed page (QCF_WORD_GAP).
-                index > 0 ? <Text key={`g${index}`} style={{ fontSize: fontSize * QCF_WORD_GAP }}> </Text> : null,
-                <Text
-                  key={`${word.verseKey}:${word.position}`}
-                  style={recitation ? recitedInk(wordStyle(word, recitation, highlightVerseKey)) : wordStyle(word, recitation, highlightVerseKey)}
-                  onPress={onPressVerse ? () => onPressVerse(word.verseKey) : undefined}
-                >
-                  {word.code}
-                </Text>,
-              ])}
-            </Text>
+            <WordLine
+              words={line.words!}
+              inks={line.words!.map((word) => wordStyle(word, recitation, highlightVerseKey))}
+              family={family}
+              fontSize={fontSize}
+              lineHeight={lineBox?.lineHeight}
+              recited={!!recitation}
+              onPressVerse={onPressVerse}
+              onLaidOut={onLineLaidOut}
+            />
             {/* Drawn over the words: hidden glyphs are paper-coloured and would cut gaps in a rule beneath them. */}
             {ruled ? <View pointerEvents="none" style={[styles.rule, { bottom: wordRowH * 0.14 }]} /> : null}
           </View>

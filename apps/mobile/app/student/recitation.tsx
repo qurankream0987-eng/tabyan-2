@@ -125,6 +125,9 @@ export default function NativeRecitationScreen() {
   const [submitState, setSubmitState] = useState<SubmitState>("idle");
   const [, setSessionStateVersion] = useState(0);
   const controllerRef = useRef<NativeRecitationController | null>(null);
+  useEffect(() => {
+    if (match) controllerRef.current?.noteMatchDrawn();
+  }, [match]);
   const matcherRef = useRef<NativeQuranLiveMatcher | null>(null);
   const anywhereRef = useRef<AnywhereRecitationMatcher | null>(null);
   /** Matchers of places the reader moved away from, kept for the summary. */

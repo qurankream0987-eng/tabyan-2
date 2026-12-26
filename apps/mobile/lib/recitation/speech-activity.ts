@@ -12,24 +12,32 @@ const NOISE_FALL = 0.7;
 const NOISE_RISE = 1.02;
 const NOISE_RISE_DURING_SPEECH = 1.002;
 const MAX_NOISE = 0.015;
+/** The level is judged, and the noise factors apply, per this much audio, whatever the chunk size. */
+const STEP_SECONDS = 0.1;
 
 export class SpeechActivity {
   private noise = 0.001;
   private quietSeconds = 0;
+  private energy = 0;
+  private samples = 0;
   /** Speech was heard that no pause has been reported for yet. */
   private unreported = false;
 
   observe(samples: Float32Array, sampleRate: number) {
     if (!samples.length) return;
-    let sum = 0;
-    for (const sample of samples) sum += sample * sample;
-    const level = Math.sqrt(sum / samples.length);
+    for (const sample of samples) this.energy += sample * sample;
+    this.samples += samples.length;
+    const seconds = this.samples / sampleRate;
+    if (seconds < STEP_SECONDS - 1e-6) return;
+    const level = Math.sqrt(this.energy / this.samples);
+    this.energy = 0;
+    this.samples = 0;
     const speech = level >= Math.max(MIN_SPEECH_RMS, this.noise * SPEECH_OVER_NOISE);
     if (speech) {
       this.quietSeconds = 0;
       this.unreported = true;
     } else {
-      this.quietSeconds += samples.length / sampleRate;
+      this.quietSeconds += seconds;
     }
     this.noise = level < this.noise
       ? this.noise * NOISE_FALL + level * (1 - NOISE_FALL)

@@ -1,3 +1,4 @@
+import { readClientLatency, type ClientLatency } from "./recitationClientLatency";
 import type { Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { and, eq } from "drizzle-orm";
@@ -49,6 +50,7 @@ type ClientMessage =
   | { t: "commit"; final?: boolean; commitId?: string }
   | { t: "ping" }
   | { t: "expect"; words?: unknown }
+  | { t: "client_stats"; stats?: unknown }
   | { t: "close" };
 
 type AuthenticatedUser = { id: string };
@@ -183,6 +185,7 @@ export function attachRecitationRealtime(server: Server) {
     let leaseStudent: string | null = null;
     // Educational sessions keep the audio for the teacher to listen to.
     let recorder: RecitationAudioRecorder | null = null;
+    let clientLatency: ClientLatency | null = null;
     let lastActivityAt = Date.now();
     let lastPongAt = lastActivityAt;
     const connectedAt = lastActivityAt;
@@ -398,6 +401,8 @@ export function attachRecitationRealtime(server: Server) {
         confirmationEligible: normalized.confirmationEligible,
         confidence: normalized.confidenceHint,
         wordConfidences: normalized.wordConfidences,
+        // Where in the session's audio the last word ends: the client times its appearance from it.
+        endMs: event.endMs,
         eventId: normalized.providerEventId,
         timing: latestAudioTiming ? { ...latestAudioTiming, providerDeltaReceivedAt: Date.now() } : undefined,
         providerStats: providerStats(),
@@ -829,6 +834,11 @@ export function attachRecitationRealtime(server: Server) {
         return;
       }
 
+      if (message.t === "client_stats") {
+        clientLatency = readClientLatency(message.stats);
+        return;
+      }
+
       if (message.t === "audio") {
         // A frame is put in base64 only for a taker that needs it.
         const base64Audio = framePcm && (recorder || !provider?.appendAudioPcm16)
@@ -934,6 +944,7 @@ export function attachRecitationRealtime(server: Server) {
         providerErrorCount,
         droppedAudioChunkCount,
         decodeStats: provider?.stats?.() ?? null,
+        clientLatency,
       }, "recitation realtime client closed");
       closeAll("client_socket_closed");
     });

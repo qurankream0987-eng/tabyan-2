@@ -1,3 +1,4 @@
+import { LatencyStats } from "./latency-stats";
 import { AutoGain } from "./auto-gain";
 import { SpeechActivity } from "./speech-activity";
 import { SpeechFilter } from "./speech-filter";
@@ -89,6 +90,9 @@ const SOCKET_OPEN = 1;
 const PAUSE_COMMIT_PROVIDERS = new Set(["tilawi"]);
 const PAUSE_COMMIT_SECONDS = 0.8;
 const PAUSE_CHECK_INTERVAL_MS = 200;
+/** The recorder's rate, and 50 ms of it a message: audio waits half as long in the phone as with 100 ms. */
+const RECORDER_SAMPLE_RATE_HZ = 24_000;
+const RECORDER_BUFFER_SAMPLES = 1_200;
 /** Audio captured before the provider is ready is kept up to this long. */
 const MAX_PENDING_AUDIO_SECONDS = 20;
 /** Microphone restarts per session after digital silence; a phone that keeps cutting it off is not fought forever. */
@@ -209,6 +213,7 @@ export class NativeRecitationControllerCore {
   private readonly feedback = new NativeRecitationFeedback((cue) => this.runtime.playCue?.(cue));
   /** Last expected-word list sent, so a steady place is not repeated on every partial. */
   private lastExpected = "";
+  private readonly latency = new LatencyStats();
 
   constructor(
     private readonly matcher: NativeMatcherLike,
@@ -227,7 +232,7 @@ export class NativeRecitationControllerCore {
         const filtered = filter.apply(samples, sampleRate);
         // Before the gain, which raises room noise to the level of speech.
         this.speech.observe(filtered, sampleRate);
-        return gain.apply(filtered);
+        return gain.apply(filtered, sampleRate);
       };
     }
   }
@@ -450,6 +455,7 @@ export class NativeRecitationControllerCore {
         : undefined;
       if (isFinal) this.confirmAudio();
       const match = this.matcher.feed(text, itemId, isFinal, wordConfidences);
+      this.latency.matched(match.readingWords, message.endMs);
       this.callbacks.onMatch?.(match);
       this.publishExpected(match.diagnostics.mode);
       return;
@@ -531,7 +537,7 @@ export class NativeRecitationControllerCore {
     const recorder = this.runtime.createRecorder();
     this.recorder = recorder;
     const callbackResult = recorder.onAudioReady(
-      { sampleRate: 24_000, bufferLength: 2_400, channelCount: 1 },
+      { sampleRate: RECORDER_SAMPLE_RATE_HZ, bufferLength: RECORDER_BUFFER_SAMPLES, channelCount: 1 },
       ({ buffer }) => {
         if (this.closed) return;
         const channels = Array.from(
@@ -594,6 +600,7 @@ export class NativeRecitationControllerCore {
         // A binary frame of four or eight bits a sample, against 21 for base64 PCM.
         const frame = this.audioCodec === "adpcm" ? this.adpcm.encode(samples) : encodeMulaw(samples);
         this.socket.send(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength) as ArrayBuffer);
+        this.latency.sent(samples.length / this.targetSampleRate);
         return;
       }
       this.socket.send(JSON.stringify({
@@ -601,12 +608,14 @@ export class NativeRecitationControllerCore {
         audio: pcm16leBase64(samples),
         timing: { audioChunkCreatedAt: Date.now(), audioChunkSentAt: Date.now() },
       }));
+      this.latency.sent(samples.length / this.targetSampleRate);
     } catch (error) { this.loseConnection(safeError(error)); }
   }
 
   /** Provider ready and microphone running: flush buffered audio, then stream live. */
   private beginStreaming() {
     this.acceptReconnect = true;
+    this.latency.connected();
     const pending = this.pendingAudio;
     this.pendingAudio = [];
     this.pendingAudioSeconds = 0;
@@ -751,6 +760,7 @@ export class NativeRecitationControllerCore {
         timer = setTimeout(() => reject(new Error("Transport close timed out")), 3_000);
       });
       void disconnected.catch(() => {});
+      socket.send(JSON.stringify({ t: "client_stats", stats: this.latency.summary() }));
       socket.send(JSON.stringify({ t: "close" }));
       socket.close();
       await disconnected;
@@ -774,6 +784,9 @@ export class NativeRecitationControllerCore {
       this.finalCommitId = null;
     }
   }
+
+  /** The page has been redrawn with the last match given to onMatch. */
+  noteMatchDrawn() { this.latency.drawn(); }
 
   setSoundsEnabled(enabled: boolean) { this.feedback.enabled = enabled; }
 
