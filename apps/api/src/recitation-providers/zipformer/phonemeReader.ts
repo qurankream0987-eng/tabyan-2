@@ -16,7 +16,7 @@ const MAX_READINGS = 5_000;
 /** Moving to another place: where the reader is known to be, nearby, anywhere. */
 const JUMP_EXPECTED = 1.6;
 const JUMP_NEAR = 2;
-const JUMP_FAR = 4;
+const JUMP_FAR = 3;
 const NEAR_WORDS = 40;
 /** Leaving a word before its end, per unit left. */
 const UNFINISHED = 0.3;
