@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
 import esbuildPluginPino from "esbuild-plugin-pino";
-import { chmod, copyFile, cp, mkdir, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, rm } from "node:fs/promises";
 
 // Plugins (e.g. 'esbuild-plugin-pino') may use `require` to resolve dependencies
 globalThis.require = createRequire(import.meta.url);
@@ -71,7 +71,6 @@ async function buildAll() {
       "classic-level",
       "dd-trace",
       "ffi-napi",
-      "grpc",
       "hiredis",
       "kerberos",
       "leveldown",
@@ -127,13 +126,6 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
   await copyFile(ffprobeSrc, ffprobeOut);
   await chmod(ffprobeOut, 0o755);
   console.log(`ffprobe binary copied: ${ffprobeOut}`);
-
-  // Riva's gRPC client loads the official protobuf definitions at runtime.
-  // esbuild bundles TypeScript but does not copy `.proto` assets into dist.
-  const rivaProtoSource = path.join(artifactDir, "src", "recitation-providers", "protos");
-  const rivaProtoOutput = path.join(distDir, "protos");
-  await cp(rivaProtoSource, rivaProtoOutput, { recursive: true });
-  console.log(`Riva protobuf definitions copied: ${rivaProtoOutput}`);
 }
 
 buildAll().catch((err) => {

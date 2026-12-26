@@ -50,7 +50,7 @@ async function rig(options: { flush?: () => Promise<void>; timeout?: number; tai
   const start = controller.start("fake", "fake");
   await new Promise<void>((resolve) => setImmediate(resolve));
   socket.onopen?.();
-  socket.receive({ t: "ready", provider: "openai", audioSampleRateHz: 24_000 });
+  socket.receive({ t: "ready", provider: "tilawi", audioSampleRateHz: 24_000 });
   await start;
   return { controller, socket, cues, matches };
 }

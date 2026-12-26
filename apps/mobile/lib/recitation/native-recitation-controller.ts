@@ -191,7 +191,7 @@ export class NativeRecitationControllerCore {
   private unconfirmedAudioSeconds = 0;
   private stopFlight: Promise<boolean> | null = null;
   private stopping = false;
-  private provider = "openai";
+  private provider = "tilawi";
   private audioSinceCommit = false;
   private finalCommitId: string | null = null;
   private finalResolve: (() => void) | null = null;

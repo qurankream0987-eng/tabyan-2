@@ -30,7 +30,6 @@ import {
   pcm16Chunks,
   resampleToMonoPcm16,
 } from "./audioFileInjection";
-import { normalizeQuranText } from "./normalizer";
 
 export type AudioInputSource = "microphone" | "audio-file";
 export type PipelineMilestone = "matcherStartMs" | "matcherEndMs" | "uiCommitMs" | "totalFeedbackMs";
@@ -263,7 +262,7 @@ function toBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOptions = {}) {
+export function useLiveTranscription(options: RealtimeTranscriptionOptions = {}) {
   const onAudioReadyRef = useRef(options.onAudioReady);
   onAudioReadyRef.current = options.onAudioReady;
   const stopFlightRef = useRef<Promise<boolean> | null>(null);
@@ -1005,12 +1004,6 @@ export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOpt
             if (
               providerAcknowledgesFinalization(diagnosticRef.current.asrProvider)
               && message.commitId === finalCommitIdRef.current && stateRef.current === "stopping") {
-              if (import.meta.env.DEV && diagnosticRef.current.asrProvider === "tarteel") {
-                traceAi("TARTEEL_FINAL_COMMIT_ACK", {
-                  providerCompletedEventCount: diagnosticRef.current.providerCompletedEventCount,
-                  providerDroppedChunkCount: diagnosticRef.current.providerDroppedChunkCount,
-                });
-              }
               finalResolverRef.current?.();
               finalResolverRef.current = null;
             }
@@ -1086,7 +1079,7 @@ export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOpt
                 firstPartialAtRef.current = now;
                 setMetrics((previous) => ({ ...previous, firstPartialMs: Math.round(now - startedAtRef.current) }));
                 markPipelineMilestone("firstProviderPartialMs");
-                traceAi("OPENAI_FIRST_DELTA");
+                traceAi("PROVIDER_FIRST_DELTA");
               }
               const accumulated = message.textIsDelta === false
                 ? message.text
@@ -1140,17 +1133,6 @@ export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOpt
                   receivedAt: now,
                   clientReceivedAt: now,
                   confirmationEligible: matcherInput.confirmationEligible,
-                });
-              }
-              const provider = message.provider ?? diagnosticRef.current.asrProvider;
-              if (import.meta.env.DEV && provider === "tarteel") {
-                const sequence = /^tarteel-(\d+)-/.exec(message.itemId)?.[1] ?? null;
-                traceAi("TARTEEL_ASR_FINAL", {
-                  sequence: sequence === null ? null : Number(sequence),
-                  providerUtteranceId: message.itemId,
-                  rawTranscript: message.text,
-                  normalizedTranscript: normalizeQuranText(message.text),
-                  providerCompletedEventCount: message.providerStats?.providerCompletedEventCount ?? null,
                 });
               }
               setMetrics((previous) => ({
@@ -1294,12 +1276,7 @@ export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOpt
   const resume = useCallback(() => { pausedRef.current = false; }, []);
 
   const stop = useCallback(() => {
-    const isTarteelTrial = import.meta.env.DEV && diagnosticRef.current.asrProvider === "tarteel";
-    if (isTarteelTrial) {
-      traceAi("TARTEEL_STOP_REQUEST", { actionInFlight: stopFlightRef.current !== null });
-    }
     return runSessionAction(stopFlightRef, async () => {
-    if (isTarteelTrial) traceAi("TARTEEL_STOP_ACTION_STARTED");
     fileInjectionGenerationRef.current += 1;
     const ws = wsRef.current;
     try {
@@ -1317,7 +1294,6 @@ export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOpt
     stateRef.current = "stopping";
     setState("stopping");
     if (processorRef.current) {
-      if (isTarteelTrial) traceAi("TARTEEL_PCM_FLUSH_REQUESTED");
       const flushed = new Promise<boolean>((resolve) => { flushResolverRef.current = resolve; });
       processorRef.current.port.postMessage({ t: "flush" });
       let flushTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -1329,14 +1305,10 @@ export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOpt
       if (wsRef.current !== ws) return false;
       flushResolverRef.current = null;
       if (!drained) {
-        if (isTarteelTrial) traceAi("TARTEEL_PCM_FLUSH_RESULT", { drained: false });
         fail("تعذر تفريغ الصوت قبل الإنهاء — حاول مرة أخرى", "transport");
         close();
         return false;
       }
-      if (isTarteelTrial) traceAi("TARTEEL_PCM_FLUSH_RESULT", { drained: true });
-    } else if (isTarteelTrial) {
-      traceAi("TARTEEL_PCM_FLUSH_SKIPPED", { reason: "no_audio_worklet" });
     }
     let resolveFinal!: () => void;
     const completed = new Promise<void>((resolve) => { resolveFinal = resolve; });
@@ -1358,7 +1330,6 @@ export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOpt
           ? null
           : new Date(socketLastAudioAtRef.current).toISOString(),
       });
-      if (isTarteelTrial) traceAi("TARTEEL_FINAL_COMMIT_SENT");
     }
     let finalTimeout: ReturnType<typeof setTimeout> | undefined;
     const finalized = await Promise.race([
@@ -1376,7 +1347,6 @@ export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOpt
     if (wsRef.current !== ws) return false;
     // WebSocket callbacks can change the ref while the awaited final arrives.
     const failed = (stateRef.current as TransportState) === "failed";
-    if (isTarteelTrial) traceAi("TARTEEL_FINAL_COMMIT_RESULT", { finalized, failed });
     if (!finalized || failed) {
       if (!failed) fail("تعذر تأكيد معالجة الصوت الأخير — حاول مرة أخرى", "transport");
       close();
@@ -1387,7 +1357,6 @@ export function useOpenAiRealtimeTranscription(options: RealtimeTranscriptionOpt
     const closingGeneration = fileInjectionGenerationRef.current;
     const [socketClosed, audioReleased] = await Promise.all([cleanSocket, released]);
     if (fileInjectionGenerationRef.current !== closingGeneration) return false;
-    if (isTarteelTrial) traceAi("TARTEEL_CLEAN_CLOSE_RESULT", { socketClosed, audioReleased });
     if (!socketClosed || !audioReleased) {
       fail("تعذر تأكيد إغلاق التسميع بأمان", "transport");
       return false;

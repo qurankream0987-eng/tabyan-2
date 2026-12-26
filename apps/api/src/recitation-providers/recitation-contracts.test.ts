@@ -12,7 +12,7 @@ import {
 import { genericTranscriptFixtures, qrcContractFixtures } from "./fixtures/qrc-contract-fixtures";
 
 test("provider capability claims distinguish unverified features from unsupported ones", () => {
-  assert.equal(RECITATION_PROVIDER_CAPABILITIES.tarteel.partialTranscript, "not_supported");
+  assert.equal(RECITATION_PROVIDER_CAPABILITIES.tilawi.tajweedDetection, "not_supported");
   assert.equal(RECITATION_PROVIDER_CAPABILITIES.nabr.integration, "documented_only");
   assert.equal(RECITATION_PROVIDER_CAPABILITIES.nabr.wordAlignment, "supported");
   assert.equal(RECITATION_PROVIDER_CAPABILITIES.nabr.partialTranscript, "unverified");
@@ -23,7 +23,7 @@ test("provider capability claims distinguish unverified features from unsupporte
 });
 
 test("existing provider transcripts normalize without granting mistake authority", () => {
-  const event = normalizeTranscriptEvent("speechmatics", {
+  const event = normalizeTranscriptEvent("tilawi", {
     text: "بسم الله",
     isFinal: true,
     confidence: 0.92,
@@ -32,7 +32,7 @@ test("existing provider transcripts normalize without granting mistake authority
   }, 1234);
 
   assert.equal(event.type, "final");
-  assert.equal(event.provider, "speechmatics");
+  assert.equal(event.provider, "tilawi");
   assert.equal(event.timestamp, 1234);
   assert.equal(event.transcript, "بسم الله");
   assert.equal(event.confidenceHint, 0.92);

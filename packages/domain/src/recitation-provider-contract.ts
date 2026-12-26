@@ -1,4 +1,4 @@
-export const RECITATION_PROVIDERS = ["openai", "nvidia", "speechmatics", "tarteel", "tilawi", "nabr"] as const;
+export const RECITATION_PROVIDERS = ["tilawi", "nabr"] as const;
 
 export type RecitationProviderName = (typeof RECITATION_PROVIDERS)[number];
 export type TranscriptProviderName = Exclude<RecitationProviderName, "nabr">;
@@ -8,15 +8,14 @@ export type TranscriptProviderName = Exclude<RecitationProviderName, "nabr">;
  * buffered sample is decoded. Clients wait for that acknowledgement before
  * closing; other providers are treated as done at their first final.
  */
-const FINALIZATION_ACK_PROVIDERS: ReadonlySet<string> = new Set(["openai", "tarteel", "tilawi"]);
+const FINALIZATION_ACK_PROVIDERS: ReadonlySet<string> = new Set(["tilawi"]);
 
 export function providerAcknowledgesFinalization(provider: string | null | undefined): boolean {
   return !!provider && FINALIZATION_ACK_PROVIDERS.has(provider);
 }
 
-/** Local chunked decoders can take much longer than a streaming API to drain. */
-export function providerFinalizationTimeoutMs(provider: string | null | undefined): number {
-  return provider === "tarteel" ? 120_000 : 10_000;
+export function providerFinalizationTimeoutMs(_provider: string | null | undefined): number {
+  return 10_000;
 }
 
 /**

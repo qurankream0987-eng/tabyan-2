@@ -7,11 +7,6 @@ import { RECITATION_TRAINING_POLICY_VERSION } from "@workspace/tabyan-trpc/recit
 import { createContext } from "@workspace/tabyan-trpc";
 import { logger } from "../lib/logger";
 import { RecitationAudioRecorder } from "./recitationAudioRecorder";
-import { NvidiaStreamingProvider, NVIDIA_ARABIC_SAMPLE_RATE_HZ } from "../recitation-providers/NvidiaStreamingProvider";
-import { OpenAiRealtimeProvider } from "../recitation-providers/OpenAiRealtimeProvider";
-import { SpeechmaticsStreamingProvider } from "../recitation-providers/SpeechmaticsStreamingProvider";
-import { TarteelWhisperProvider } from "../recitation-providers/TarteelWhisperProvider";
-import { tarteelTranscriber } from "../recitation-providers/TarteelWhisperWorker";
 import { TILAWI_INPUT_SAMPLE_RATE_HZ, TilawiStreamingProvider } from "../recitation-providers/tilawi/TilawiStreamingProvider";
 import { decodeAudioFrame, MAX_BASE64_AUDIO_CHARS } from "./recitationAudioFrame";
 import { isRecitationAudioCodec, RECITATION_AUDIO_CODECS, type RecitationAudioCodec } from "@workspace/tabyan-domain/recitation-audio-codec";
@@ -57,7 +52,7 @@ type AuthenticatedUser = { id: string };
 
 /** PCM16 rate a provider is fed, which the client is told to send in the ready message. */
 function providerInputSampleRateHz(name: string) {
-  return name === "nvidia" ? NVIDIA_ARABIC_SAMPLE_RATE_HZ : name === "tilawi" ? TILAWI_INPUT_SAMPLE_RATE_HZ : 24_000;
+  return name === "tilawi" ? TILAWI_INPUT_SAMPLE_RATE_HZ : 24_000;
 }
 
 /**
@@ -78,7 +73,6 @@ function selectedProvider(): ProviderName | null {
   return selectSpeechRecognitionProvider({
     provider: process.env.TABYAN_AI_ASR_PROVIDER,
     nodeEnv: process.env.NODE_ENV,
-    tarteelTrialEnabled: process.env.TABYAN_AI_TARTEEL_TRIAL_ENABLED,
     nabrEnabled: process.env.NABR_QRC_ENABLED,
     nabrShadowMode: process.env.NABR_QRC_SHADOW_MODE,
     nabrOneShotTest: process.env.NABR_QRC_ONE_SHOT_TEST,
@@ -148,13 +142,6 @@ function isSafeBase64Audio(value: unknown): value is string {
 }
 
 export function attachRecitationRealtime(server: Server) {
-  // Development-only warmup: the same singleton is reused by authenticated
-  // sessions. Model availability is not itself gateway/session acceptance.
-  if (liveTranscriptionEnabled() && selectedProvider() === "tarteel") {
-    void tarteelTranscriber.start().catch(() => {
-      logger.warn("Local Quran Whisper warmup unavailable");
-    });
-  }
   // Load the in-process model at startup so the first recitation is not delayed.
   if (liveTranscriptionEnabled() && selectedProvider() === "tilawi") {
     sharedTilawiModel().then(
@@ -537,7 +524,7 @@ export function attachRecitationRealtime(server: Server) {
             providerCode: code,
             providerErrorCategory: classifyProviderError(message),
           }, "recitation realtime stream error");
-          clientError(ws, "PROVIDER_STREAM_ERROR", name === "tarteel" ? "تعذر تشغيل خدمة التسميع الآن" : "تعذر استمرار اتصال خدمة التفريغ الحي");
+          clientError(ws, "PROVIDER_STREAM_ERROR", "تعذر استمرار اتصال خدمة التفريغ الحي");
           closeAll("provider_error");
           closeGatewaySocket("provider_error");
         },
@@ -548,62 +535,12 @@ export function attachRecitationRealtime(server: Server) {
             providerCloseCategory: reason ? classifyProviderError(reason) : "provider_error",
           }, "recitation realtime provider closed");
           if (!closed) {
-            clientError(ws, "PROVIDER_CLOSED", name === "tarteel" ? "تعذر تشغيل خدمة التسميع الآن" : "انقطع اتصال خدمة التفريغ الحي");
+            clientError(ws, "PROVIDER_CLOSED", "انقطع اتصال خدمة التفريغ الحي");
             closeAll("upstream_provider_closed");
             closeGatewaySocket("upstream_provider_closed");
           }
         },
       };
-    };
-
-    const connectNvidia = () => {
-      const apiKey = process.env.NVIDIA_API_KEY;
-      if (!apiKey) {
-        clientError(ws, "PROVIDER_UNAVAILABLE", "خدمة NVIDIA للتفريغ الحي غير مهيأة");
-        return;
-      }
-      provider = new NvidiaStreamingProvider(apiKey, providerEvents("nvidia"));
-      provider.connect();
-    };
-
-    const connectOpenAi = () => {
-      const apiKey = process.env.OPENAI_API_KEY;
-      if (!apiKey) {
-        logger.error("OpenAI realtime unavailable: OPENAI_API_KEY is not configured");
-        clientError(ws, "PROVIDER_UNAVAILABLE", "خدمة التفريغ الحي غير مهيأة");
-        closeGatewaySocket("openai_credential_unavailable");
-        return;
-      }
-      logger.info("recitation realtime OpenAI connection attempt");
-      provider = new OpenAiRealtimeProvider(apiKey, providerEvents("openai"));
-      provider.connect();
-    };
-
-    const connectSpeechmatics = () => {
-      const apiKey = process.env.SPEECHMATICS_API_KEY;
-      if (!apiKey) {
-        logger.error("Speechmatics realtime unavailable: SPEECHMATICS_API_KEY is not configured");
-        clientError(ws, "PROVIDER_UNAVAILABLE", "خدمة Speechmatics للتفريغ الحي غير مهيأة");
-        closeGatewaySocket("speechmatics_credential_unavailable");
-        return;
-      }
-      logger.info("recitation realtime Speechmatics connection attempt");
-      provider = new SpeechmaticsStreamingProvider(apiKey, providerEvents("speechmatics"));
-      provider.connect();
-    };
-
-    const connectTarteel = () => {
-      const nodeEnv = process.env.NODE_ENV;
-      const trialOn = process.env.TABYAN_AI_TARTEEL_TRIAL_ENABLED === "true";
-      const allowed = trialOn && (nodeEnv === "development" || nodeEnv === "production");
-      if (!allowed) {
-        clientError(ws, "PROVIDER_UNAVAILABLE", "مسار Tarteel التجريبي غير متاح في هذا النشر");
-        closeGatewaySocket("tarteel_trial_not_enabled");
-        return;
-      }
-      logger.info("recitation realtime Tarteel Whisper trial connection attempt");
-      provider = new TarteelWhisperProvider(providerEvents("tarteel"));
-      provider.connect();
     };
 
     const connectTilawi = () => {
@@ -802,12 +739,8 @@ export function attachRecitationRealtime(server: Server) {
                    : undefined,
                });
              }
-              if (selected === "nvidia") connectNvidia();
-             else if (selected === "speechmatics") connectSpeechmatics();
-             else if (selected === "tarteel") connectTarteel();
-             else if (selected === "tilawi") connectTilawi();
-              else if (selected === "nabr") connectNabr(session);
-             else connectOpenAi();
+            if (selected === "nabr") connectNabr(session);
+            else connectTilawi();
           } catch {
             clientError(ws, "AUTH_FAILED", "تعذر التحقق من جلسة التسميع");
             closeGatewaySocket("authentication_failed");

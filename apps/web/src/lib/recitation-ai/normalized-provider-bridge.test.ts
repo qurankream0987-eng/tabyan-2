@@ -30,7 +30,7 @@ describe("normalized provider-to-Tabyan bridges", () => {
     const bridge = new NormalizedTranscriptMatcherBridge();
     const first = bridge.toMatcherInput(normalize({
       observationKind: "transcript",
-      provider: "openai",
+      provider: "tilawi",
       providerEventType: "partial",
       observedAt: 100,
       providerEventId: "delta-1",
@@ -45,7 +45,7 @@ describe("normalized provider-to-Tabyan bridges", () => {
 
     const second = bridge.toMatcherInput(normalize({
       observationKind: "transcript",
-      provider: "openai",
+      provider: "tilawi",
       providerEventType: "partial",
       observedAt: 101,
       providerEventId: "delta-2",
@@ -58,7 +58,7 @@ describe("normalized provider-to-Tabyan bridges", () => {
 
     const final = normalize({
       observationKind: "transcript",
-      provider: "openai",
+      provider: "tilawi",
       providerEventType: "final",
       observedAt: 102,
       providerEventId: "final-1",
@@ -80,7 +80,7 @@ describe("normalized provider-to-Tabyan bridges", () => {
     const bridge = new NormalizedTranscriptMatcherBridge();
     const observation: ProviderObservation = {
       observationKind: "transcript",
-      provider: "speechmatics",
+      provider: "tilawi",
       providerEventType: "partial",
       observedAt: 100,
       providerUtteranceId: "same-utterance",

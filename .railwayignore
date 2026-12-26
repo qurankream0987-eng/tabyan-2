@@ -12,11 +12,10 @@ apps/web/public/mushaf/v1/fonts-android/
 apps/web/public/mushaf/v1/quran-words/
 docs/
 tests/
-tools/benchmarks/
 # The mobile app is built separately; npm ci only needs its package.json.
 apps/mobile/*
 !apps/mobile/package.json
-# The Tarteel Python worker is not used in production (TABYAN_AI_ASR_PROVIDER=openai).
+# Python is only used by the font build scripts.
 pyproject.toml
 uv.lock
 # Fetched during the Docker build (tools/scripts/fetch-asr-model.mjs).

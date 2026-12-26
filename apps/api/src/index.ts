@@ -10,7 +10,6 @@ import { startPushDispatchScheduler } from "./jobs/pushDispatch";
 import { attachSessionCallSignaling } from "./realtime/signaling";
 import { attachRecitationRealtime } from "./realtime/recitationRealtime";
 import { attachNabrQrcGateway } from "./realtime/nabrQrcGateway";
-import { stopTarteelWhisperWorker } from "./recitation-providers/TarteelWhisperWorker";
 
 /* فحص إقلاع: غياب ffprobe يعطّل التحقق الخادمي من سلامة الفيديو —
    يُسجَّل خطأ صريح عند بدء التشغيل بدلاً من رفض فيديوهات صالحة لاحقاً */
@@ -92,11 +91,5 @@ server.listen(port, "0.0.0.0", () => {
   void startSchedulersAfterReadiness();
 });
 
-process.once("SIGTERM", () => {
-  stopTarteelWhisperWorker();
-  process.exit(0);
-});
-process.once("SIGINT", () => {
-  stopTarteelWhisperWorker();
-  process.exit(130);
-});
+process.once("SIGTERM", () => process.exit(0));
+process.once("SIGINT", () => process.exit(130));

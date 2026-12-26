@@ -100,7 +100,7 @@ export const qrcContractFixtures = {
 export const genericTranscriptFixtures = {
   partial: {
     observationKind: "transcript",
-    provider: "openai",
+    provider: "tilawi",
     providerEventType: "transcript.partial",
     observedAt: 100,
     providerEventId: "fixture-partial",
@@ -111,7 +111,7 @@ export const genericTranscriptFixtures = {
   },
   final: {
     observationKind: "transcript",
-    provider: "openai",
+    provider: "tilawi",
     providerEventType: "transcript.final",
     observedAt: 200,
     providerEventId: "fixture-final",

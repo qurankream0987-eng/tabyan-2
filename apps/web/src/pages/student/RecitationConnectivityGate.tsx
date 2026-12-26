@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import Icon from "@/components/app/Icon";
 import { trpc } from "@/providers/trpc";
-import { useOpenAiRealtimeTranscription } from "@/lib/recitation-ai/useOpenAiRealtimeTranscription";
+import { useLiveTranscription } from "@/lib/recitation-ai/useLiveTranscription";
 
 function metric(value: number | null) {
   return value === null ? "—" : `${value} ms`;
@@ -12,8 +12,7 @@ export default function RecitationConnectivityGate() {
   const startSession = trpc.recitation.start.useMutation();
   const endSession = trpc.recitation.end.useMutation();
   const cancelSession = trpc.recitation.cancel.useMutation();
-  const live = useOpenAiRealtimeTranscription();
-  const isTarteelDevTrial = import.meta.env.DEV;
+  const live = useLiveTranscription();
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [gateError, setGateError] = useState<string | null>(null);
 
@@ -70,12 +69,10 @@ export default function RecitationConnectivityGate() {
           </div>
           <div className="min-w-0">
             <h1 className="font-amiri text-2xl font-bold text-burgundy">
-              {isTarteelDevTrial ? "اختبار Tarteel Whisper المحلي" : "بوابة اتصال التفريغ الحي"}
+              بوابة اتصال التفريغ الحي
             </h1>
             <p data-testid="text-realtime-provider-mode" className="font-readex text-xs text-muted-foreground leading-6 mt-1">
-              {isTarteelDevTrial
-                ? "تجربة محلية على خادم التطوير باستخدام Tarteel Whisper؛ لا تستخدم OpenAI أو خدمة تفريغ خارجية. لا تُحفظ ملفات الصوت، ولا توجد مطابقة قرآن أو تقييم أخطاء في هذه الصفحة."
-                : "اختبار محدود للتفريغ الحي في هذه البيئة. لا تُحفظ ملفات صوتية، ولا توجد مطابقة قرآن أو تقييم أخطاء في هذه الصفحة."}
+              اختبار محدود للتفريغ الحي في هذه البيئة. لا تُحفظ ملفات صوتية، ولا توجد مطابقة قرآن أو تقييم أخطاء في هذه الصفحة.
             </p>
           </div>
         </div>
@@ -109,9 +106,7 @@ export default function RecitationConnectivityGate() {
           </span>
         </div>
         <p className="min-h-16 rounded-xl bg-burgundy/5 dark:bg-gold/5 p-3 font-readex text-sm leading-7 text-foreground whitespace-pre-wrap">
-          {live.partial || (isTarteelDevTrial
-            ? "يظهر نص Tarteel بعد معالجة دفعة الصوت أو عند إيقاف الجلسة؛ لا يرسل هذا النموذج partial transcripts."
-            : "ستظهر النصوص الجزئية الواردة هنا أثناء القراءة.")}
+          {live.partial || "ستظهر النصوص الجزئية الواردة هنا أثناء القراءة."}
         </p>
         <div>
           <div className="font-readex text-[11px] font-bold text-muted-foreground mb-1">النتيجة النهائية</div>

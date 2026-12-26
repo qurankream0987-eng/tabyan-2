@@ -63,8 +63,7 @@ Tests: `npm test --workspace @workspace/tabyan`, `npm run test:parity`, `npm run
 
 Notes
 - `.env` points DATABASE_URL/PG* at the local DB (restored from the Replit dev DB on 2026-10-25).
-- OPENAI_API_KEY, NVIDIA_API_KEY, SPEECHMATICS_API_KEY, NABR_QRC_API_KEY and
-  SESSION_SECRET in `.env` are REAL production values.
+- NABR_QRC_API_KEY and SESSION_SECRET in `.env` are REAL production values.
 - Keys the code never reads (production DB URL, GitHub/Railway/Expo tokens, Clerk,
   Replit leftovers) were moved to `../tabyan-secrets-backup.env`.
 - `apps/web/vite.config.ts` reads `LOCAL_API_TARGET` to proxy `/api` locally.

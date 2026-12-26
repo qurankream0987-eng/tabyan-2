@@ -40,7 +40,7 @@ import {
   type RecitationRange,
   type RecitationStartRequest,
 } from "@/lib/mushaf/useRecitationSession";
-import { useOpenAiRealtimeTranscription } from "@/lib/recitation-ai/useOpenAiRealtimeTranscription";
+import { useLiveTranscription } from "@/lib/recitation-ai/useLiveTranscription";
 import {
   loadCanonicalWordsForPage,
   loadCanonicalWordsForRange,
@@ -48,7 +48,6 @@ import {
 } from "@/lib/recitation-ai/canonicalWords";
 import { QuranLiveMatcher, type MatcherDiagnostics } from "@/lib/recitation-ai/QuranLiveMatcher";
 import type { LiveRevealLatencyMetrics, TranscriptEvent } from "@/lib/recitation-ai/types";
-import { normalizeQuranText } from "@/lib/recitation-ai/normalizer";
 import { RollingSamples } from "@/lib/recitation-ai/latencyTelemetry";
 import { RecitationStateEngine, type RecitationSummary } from "@/lib/recitation-ai/recitationStateEngine";
 import { ConfirmedTabyanEventProjector } from "@/lib/recitation-ai/confirmedTabyanEventBridge";
@@ -217,7 +216,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   // ── جلسة التسميع ─────────────────────────────────────────────────────────
   const rec = useRecitationSession();
   // القارئ يعالج الأحداث عبر subscribe؛ لا حاجة لإعادة رسمه مع كل delta.
-  const live = useOpenAiRealtimeTranscription({
+  const live = useLiveTranscription({
     trackTranscriptState: false,
     onAudioReady: () => feedbackRef.current?.providerReady(),
   });
@@ -984,19 +983,6 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   }, [live, publishLiveReveal]);
 
   const handleTranscript = useCallback((event: TranscriptEvent) => {
-    const isTarteelTrial = import.meta.env.DEV && event.itemId.startsWith("tarteel-");
-    const decodeSequence = /^tarteel-(\d+)-/.exec(event.itemId)?.[1] ?? null;
-    const normalizedTranscript = isTarteelTrial ? normalizeQuranText(event.text) : null;
-    if (isTarteelTrial) {
-      traceAi("TARTEEL_MATCHER_INPUT", {
-        sequence: decodeSequence === null ? null : Number(decodeSequence),
-        providerUtteranceId: event.itemId,
-        matcherInput: event.text,
-        normalizedMatcherInput: normalizedTranscript,
-        isFinal: event.isFinal,
-        eligibleForMatcher: rec.phase === "active" && matcherRef.current !== null,
-      });
-    }
     if (rec.phase !== "active" || !matcherRef.current) return;
     const matcher = matcherRef.current;
     live.markPipelineMilestone("matcherStartMs");
@@ -1052,37 +1038,6 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       }
     }
     live.noteExpected(expected);
-    if (isTarteelTrial) {
-      const committedIndex = matcher.committedIndex();
-      const committedWord = committedIndex > 0 ? matcher.wordAt(committedIndex - 1) : null;
-      traceAi("TARTEEL_MATCHER_RESULT", {
-        sequence: decodeSequence === null ? null : Number(decodeSequence),
-        outcome: unmatched ? "no_match" : matched ? "match" : "no_new_match",
-        stable: match.stable,
-        mode: match.mode,
-        confidence: Math.round(match.confidence * 100),
-        current: match.current ? {
-          verseKey: match.current.verseKey,
-          wordPosition: match.current.position,
-          page: match.current.page,
-          surah: match.current.surah,
-        } : null,
-        committedIndex,
-        committedCanonicalPosition: committedWord ? {
-          verseKey: committedWord.verseKey,
-          wordPosition: committedWord.position,
-          page: committedWord.page,
-          surah: committedWord.surah,
-        } : null,
-        diagnostics: {
-          matcherMatchCount: match.diagnostics.matcherMatchCount,
-          matcherNoMatchCount: match.diagnostics.matcherNoMatchCount,
-          recoveryEntries: match.diagnostics.recoveryModeEntries,
-          recoverySuccesses: match.diagnostics.recoverySuccesses,
-          backtracks: match.diagnostics.backtracks,
-        },
-      });
-    }
     // تشخيص التطوير يُجمع ويُرسم مرة لكل frame على الأكثر، لا مع كل delta.
     const pending = diagnosticsFlushRef.current;
     pending.diagnostics = match.diagnostics;
@@ -1253,21 +1208,12 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   useEffect(() => () => live.cancel(), [live.cancel]);
 
   const endRecitationWithAi = useCallback(() => {
-    const isTarteelTrial = import.meta.env.DEV && live.diagnostics.asrProvider === "tarteel";
-    if (isTarteelTrial) {
-      traceAi("TARTEEL_END_TAP", {
-        actionInFlight: endFlightRef.current !== null,
-        phase: rec.phase,
-      });
-    }
     return runSessionAction(endFlightRef, async () => {
-    if (isTarteelTrial) traceAi("TARTEEL_END_ACTION_STARTED");
     const serverSessionId = rec.sessionId ?? undefined;
     if (!serverSessionId || !["active", "paused"].includes(rec.phase)) return;
     const durationSec = rec.elapsedSecs;
     const endedNormally = cleanlyClosedSessionRef.current === serverSessionId
       || (aiCanaryAvailable ? await live.stop() : false);
-    if (isTarteelTrial) traceAi("TARTEEL_LIVE_STOP_RESULT", { endedNormally });
     if (aiCanaryAvailable && !endedNormally) {
       feedbackRef.current?.providerFailed();
       return;
@@ -1317,9 +1263,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     }
     setPopover(null);
     await feedbackRef.current?.complete(endedNormally);
-    if (isTarteelTrial) traceAi("TARTEEL_END_FEEDBACK_COMPLETED", { completed: endedNormally });
     });
-    if (isTarteelTrial) traceAi("TARTEEL_RECITATION_END_RESULT", { saved });
     if (saved) cleanlyClosedSessionRef.current = null;
     if (saved && assignmentRange) {
       const payload = assignmentPayload as AssignmentResultPayload | null;

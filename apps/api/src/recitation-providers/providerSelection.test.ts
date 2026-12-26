@@ -2,60 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { selectSpeechRecognitionProvider } from "./providerSelection";
 
-test("Tarteel is opt-in for development and production", () => {
-  assert.equal(selectSpeechRecognitionProvider({
-    provider: "tarteel",
-    nodeEnv: "development",
-    tarteelTrialEnabled: "true",
-  }), "tarteel");
-  assert.equal(selectSpeechRecognitionProvider({
-    provider: "tarteel",
-    nodeEnv: "development",
-    tarteelTrialEnabled: undefined,
-  }), null);
-  assert.equal(selectSpeechRecognitionProvider({
-    provider: "tarteel",
-    nodeEnv: "production",
-    tarteelTrialEnabled: "true",
-  }), "tarteel");
-  assert.equal(selectSpeechRecognitionProvider({
-    provider: "tarteel",
-    nodeEnv: "production",
-    tarteelTrialEnabled: undefined,
-  }), null);
-  assert.equal(selectSpeechRecognitionProvider({
-    provider: "tarteel",
-    nodeEnv: "test",
-    tarteelTrialEnabled: "true",
-  }), null);
-  assert.equal(selectSpeechRecognitionProvider({
-    provider: "tarteel",
-    nodeEnv: undefined,
-    tarteelTrialEnabled: "true",
-  }), null);
-});
-
-test("existing provider selection remains unchanged", () => {
-  for (const provider of ["openai", "nvidia", "speechmatics", "tilawi"] as const) {
-    assert.equal(selectSpeechRecognitionProvider({
-      provider,
-      nodeEnv: "production",
-      tarteelTrialEnabled: undefined,
-      nabrEnabled: "true",
-    }), provider);
+test("Tilawi is the only provider selectable by name alone", () => {
+  assert.equal(selectSpeechRecognitionProvider({ provider: "tilawi", nodeEnv: "production", nabrEnabled: "true" }), "tilawi");
+  for (const provider of ["openai", "nvidia", "speechmatics", "tarteel", "unknown", undefined]) {
+    assert.equal(selectSpeechRecognitionProvider({ provider, nodeEnv: "production" }), null);
   }
-  assert.equal(selectSpeechRecognitionProvider({
-    provider: "unknown",
-    nodeEnv: "development",
-    tarteelTrialEnabled: undefined,
-  }), null);
 });
 
 test("Nabr is selectable only by development provider name and all explicit one-shot shadow gates", () => {
   const base = {
     provider: "nabr",
     nodeEnv: "development",
-    tarteelTrialEnabled: undefined,
   };
   assert.equal(selectSpeechRecognitionProvider({
     ...base,
@@ -102,12 +59,11 @@ test("Nabr is selectable only by development provider name and all explicit one-
   }), null);
 });
 
-test("production OpenAI selection stays OpenAI when Nabr is enabled but not selected", () => {
+test("production selection stays Tilawi when Nabr is enabled but not selected", () => {
   assert.equal(selectSpeechRecognitionProvider({
-    provider: "openai",
+    provider: "tilawi",
     nodeEnv: "production",
-    tarteelTrialEnabled: undefined,
     nabrEnabled: "true",
     nabrShadowMode: "true",
-  }), "openai");
+  }), "tilawi");
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConnectivityMetrics, RealtimeDiagnostics } from "@/lib/recitation-ai/useOpenAiRealtimeTranscription";
+import type { ConnectivityMetrics, RealtimeDiagnostics } from "@/lib/recitation-ai/useLiveTranscription";
 import type { LiveRevealLatencyMetrics } from "@/lib/recitation-ai/types";
 import type { MatcherDiagnostics } from "@/lib/recitation-ai/QuranLiveMatcher";
 import type { RecitationPhase } from "@/lib/mushaf/useRecitationSession";
