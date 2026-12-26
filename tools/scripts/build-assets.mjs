@@ -9,6 +9,8 @@
 // env:   RAILWAY_BUCKET_ENDPOINT, RAILWAY_BUCKET_S3_NAME,
 //        RAILWAY_BUCKET_ACCESS_KEY_ID, RAILWAY_BUCKET_SECRET_ACCESS_KEY,
 //        RAILWAY_BUCKET_URL_STYLE (path | virtual-host, default virtual-host)
+//        BUILD_ASSETS_BASE_URL (fetch only: a deployed site that serves the same
+//        files, used instead of the bucket, e.g. for a staging bucket without them)
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -88,17 +90,36 @@ async function upload() {
   console.log(`uploaded ${entries.length} files; manifest written`);
 }
 
+async function fromSite(baseUrl, file) {
+  const url = `${baseUrl.replace(/\/+$/, "")}/${file}`;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (attempt === 4) throw new Error(`${file} could not be downloaded: ${error.message}`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1_000));
+    }
+  }
+}
+
 async function fetchAssets() {
-  const s3 = client();
-  const bucket = requiredEnv("RAILWAY_BUCKET_S3_NAME");
+  const baseUrl = process.env.BUILD_ASSETS_BASE_URL?.trim();
+  const s3 = baseUrl ? null : client();
+  const bucket = baseUrl ? null : requiredEnv("RAILWAY_BUCKET_S3_NAME");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   let done = 0;
   await inParallel(manifest.files, 16, async (entry) => {
     const target = path.join(publicDir, entry.path);
     const local = await readFile(target).catch(() => null);
     if (local && sha256(local) === entry.sha256) return;
-    const response = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: manifest.keyPrefix + entry.path }));
-    const body = Buffer.from(await response.Body.transformToByteArray());
+    let body;
+    if (baseUrl) body = await fromSite(baseUrl, entry.path);
+    else {
+      const response = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: manifest.keyPrefix + entry.path }));
+      body = Buffer.from(await response.Body.transformToByteArray());
+    }
     if (sha256(body) !== entry.sha256) throw new Error(`checksum mismatch for ${entry.path}`);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, body);

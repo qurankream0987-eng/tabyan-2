@@ -25,6 +25,8 @@ ARG RAILWAY_BUCKET_S3_NAME
 ARG RAILWAY_BUCKET_ACCESS_KEY_ID
 ARG RAILWAY_BUCKET_SECRET_ACCESS_KEY
 ARG RAILWAY_BUCKET_URL_STYLE
+# Staging only: take missing files from a deployed site instead of the bucket.
+ARG BUILD_ASSETS_BASE_URL
 RUN node tools/scripts/build-assets.mjs fetch
 
 # Live recitation model (provider "tilawi"), pinned and checksum-verified.
