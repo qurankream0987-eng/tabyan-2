@@ -79,7 +79,13 @@ describe("AudioQualityMonitor", () => {
 
   it("flags a noise floor that never drops, even between words", () => {
     const monitor = new AudioQualityMonitor();
-    expect(feed(monitor, 60, (i) => (i % 6 < 4 ? 0.09 : 0.03)).issue).toBe("noisy");
+    expect(feed(monitor, 140, (i) => (i % 6 < 4 ? 0.09 : 0.03)).issue).toBe("noisy");
+  });
+
+  it("does not take one long breath of recitation for noise", () => {
+    const monitor = new AudioQualityMonitor();
+    feed(monitor, 5, () => 0.001);
+    expect(feed(monitor, 105, (i) => (i % 6 < 4 ? 0.09 : 0.03))).toEqual({ issue: null, reliable: true });
   });
 
   it("does not flicker: one bad moment does not raise, and recovery clears after sustained good audio", () => {

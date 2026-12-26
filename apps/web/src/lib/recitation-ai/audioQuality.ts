@@ -33,6 +33,8 @@ export const AUDIO_QUALITY_MESSAGES: Record<AudioQualityIssue, string> = {
 const SPEECH_RMS = 0.02;
 const AUDIBLE_RMS = 0.006;
 const WINDOW = 40;               // ~4 ثوانٍ بإطارات 100ms
+/** نَفَس طويل في الترتيل يبلغ عشر ثوانٍ بلا وقفة: ما دونها ليس دليل ضجيج. */
+const NOISE_WINDOW = 120;        // ~12 ثانية
 const MIN_FRAMES = 15;           // لا حكم قبل ~1.5 ثانية
 const RAISE_AFTER = 2;           // تقييمان متتاليان لإظهار التنبيه
 const CLEAR_AFTER = 6;           // تقييمات سليمة متتالية لإخفائه
@@ -51,6 +53,7 @@ export function frameStats(samples: Int16Array): AudioFrameStats {
 
 export class AudioQualityMonitor {
   private readonly rms: number[] = [];
+  private readonly floor: number[] = [];
   private readonly clipped: number[] = [];
   private candidate: AudioQualityIssue | null = null;
   private candidateCount = 0;
@@ -60,6 +63,7 @@ export class AudioQualityMonitor {
 
   reset() {
     this.rms.length = 0;
+    this.floor.length = 0;
     this.clipped.length = 0;
     this.candidate = null;
     this.candidateCount = 0;
@@ -71,6 +75,8 @@ export class AudioQualityMonitor {
   observe(frame: AudioFrameStats): AudioQualitySnapshot {
     this.rms.push(frame.rms);
     this.clipped.push(frame.clippedRatio);
+    this.floor.push(frame.rms);
+    if (this.floor.length > NOISE_WINDOW) this.floor.shift();
     if (this.rms.length > WINDOW) { this.rms.shift(); this.clipped.shift(); }
     // تقييم كل 5 إطارات (~نصف ثانية) — كلفة ثابتة صغيرة.
     this.evaluations += 1;
@@ -87,18 +93,16 @@ export class AudioQualityMonitor {
     let speech = 0;
     let weak = 0;
     let clippedFrames = 0;
-    let minRms = Infinity;
     for (let i = 0; i < n; i += 1) {
       const r = this.rms[i];
       if (r >= SPEECH_RMS) speech += 1;
       else if (r >= AUDIBLE_RMS) weak += 1;
       if (this.clipped[i] > 0.01) clippedFrames += 1;
-      minRms = Math.min(minRms, r);
     }
     if (clippedFrames >= 3) return "clipping";
     // التلاوة الطبيعية فيها وقفات: إن لم تنخفض الطاقة أبداً تحت هذا الحد طوال
     // النافذة فالخلفية نفسها صاخبة.
-    if (n >= WINDOW && minRms >= 0.012) return "noisy";
+    if (this.floor.length >= NOISE_WINDOW && Math.min(...this.floor) >= 0.012) return "noisy";
     if (weak / n >= 0.55 && speech / n < 0.1) return "low_volume";
     return null;
   }

@@ -116,6 +116,11 @@ export class QuranPhonemes {
     return /^[نم]/.test(this.names[id]);
   }
 
+  /** A sound told only when it ends: a held one, or a noon or meem without a vowel. */
+  drawn(id: number) {
+    return this.held(id) || /^[نم]$/.test(this.names[id]);
+  }
+
   /** Every place these words are read in this order: the index of the first. */
   find(expected: readonly string[]): number[] {
     const words = expected.map(normalizeQuranText).filter(Boolean);
