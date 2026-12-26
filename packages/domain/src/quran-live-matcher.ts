@@ -242,6 +242,17 @@ function isLengthened(heard: string, expected: string) {
  * letters with some missing or repeated is the expected word misheard, not another word.
  */
 const MISHEARD_COST = 0.62;
+/** Clearly heard words in a row that belong nowhere near the reader: he is reading another ayah. */
+const FOREIGN_WORDS = 4;
+/** Of those, at least this many must be unlike every word around the reader («الله» fits anywhere). */
+const FOREIGN_UNLIKE_WORDS = 3;
+const FOREIGN_CONFIDENCE = 0.86;
+const FOREIGN_BEHIND_WORDS = 12;
+const FOREIGN_AHEAD_WORDS = 16;
+/** How far back a reader may return to revise: two words in a row from there are that, not another ayah. */
+const REVISION_WORDS = 600;
+/** Said between ayahs without being a reading of them: the isti'adha, the basmala, the closing words. */
+const BETWEEN_AYAHS = new Set(["اعوذ", "بالله", "الله", "من", "الشيطان", "الرجيم", "السميع", "العليم", "بسم", "باسم", "الرحمن", "الرحيم", "صدق", "العظيم", "امين"]);
 function misheard(heard: string, expected: string) {
   if (expected.startsWith(heard)) return true;
   if (heard.length < expected.length) return heard.length >= 2 && heard.length * 2 >= expected.length && isSubsequence(heard, expected);
@@ -384,6 +395,12 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
   private unmatchedFinal: string[] = [];
   /** Confidences of `unmatchedFinal`, parallel to it; empty when any of them is unknown. */
   private unmatchedFinalConfidences: number[] = [];
+  /** Clearly heard words since the reader was last placed (see `foreignReading`). */
+  private strayWords: string[] = [];
+  /** The last few words of final speech, placed or not. */
+  private lastHeard: string[] = [];
+  /** The reader was seen going back; it lasts while his words go on following the earlier ones. */
+  private revising = false;
   /**
    * A final phrase that aligned but could not be committed yet (it opens two ayahs
    * alike); it is read again in front of the next phrase, which tells the two apart.
@@ -492,6 +509,9 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     this.mismatchCount = 0;
     this.unmatchedFinal = [];
     this.unmatchedFinalConfidences = [];
+    this.strayWords = [];
+    this.lastHeard = [];
+    this.revising = false;
     this.carry = [];
     this.splitTail = null;
     this.carryConfidences = [];
@@ -566,6 +586,9 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     this.mismatchCount = 0;
     this.unmatchedFinal = [];
     this.unmatchedFinalConfidences = [];
+    this.strayWords = [];
+    this.lastHeard = [];
+    this.revising = false;
     this.carry = [];
     this.splitTail = null;
     this.carryConfidences = [];
@@ -1075,11 +1098,106 @@ export class QuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQuranWord>
     return state;
   }
 
+  feed(event: LiveTranscriptInput): LiveMatch<W> {
+    const before = this.committed;
+    const current = this.committedCurrent;
+    const match = this.feedPlaced(event);
+    if (!event.isFinal) return match;
+    this.lastHeard = [...this.lastHeard, ...tokens(event.text)].slice(-3);
+    // A reader who goes back to revise often opens with a word that also opens the ayah due
+    // («إن ينصركم» after 3:160, where 3:161 is due): the word after it is no mistake there.
+    // Only at an ayah's first words, the third when all three open an earlier ayah («الذي خلق
+    // الموت»): further in, words of an earlier ayah are a mix-up.
+    const position = this.words[before]?.position ?? 0;
+    if (this.committed > before && position <= 3 && this.committed - before <= 2
+      && match.committedOps.some((op) => op.kind === "substitution") && this.isRevising(this.lastHeard, position === 3 && !this.revising ? 3 : 2)) {
+      for (let index = this.committed - 1; index >= before; index -= 1) {
+        const word = this.words[index];
+        if (this.revealed.get(word.verseKey) !== word.position) continue;
+        if (word.position > 1) this.revealed.set(word.verseKey, word.position - 1);
+        else this.revealed.delete(word.verseKey);
+      }
+      this.committed = before;
+      this.committedCurrent = current;
+      this.provisional = null;
+      this.provisionalIndex = -1;
+      this.strayWords = [];
+      this.revising = true;
+      return this.result(match.confidence, false, clockNow());
+    }
+    if (this.revising && (this.committed > before || !this.isRevising(this.lastHeard))) this.revising = false;
+    if (match.stable || this.committed !== before) {
+      this.strayWords = [];
+      return match;
+    }
+    return this.foreignReading(event, match);
+  }
+
+  /**
+   * Another ayah read in place of the one due. Nothing in it fits near the reader, so no
+   * alignment ever reports it, and he would go on unwarned: after a few clearly heard words
+   * of the Quran that belong nowhere around him, the next word is taken as read wrong.
+   * Words heard poorly, talk, repeats and near misses of the words due are not evidence, and
+   * without confidences there is none at all.
+   */
+  private foreignReading(event: LiveTranscriptInput, match: LiveMatch<W>): LiveMatch<W> {
+    const heard = tokens(event.text);
+    const confidences = tokenConfidences(event.text, event.wordConfidences, heard.length);
+    if (!confidences || this.committed === 0 || this.committed >= this.words.length) return match;
+    heard.forEach((token, k) => {
+      if (confidences[k] < FOREIGN_CONFIDENCE || token.length < 2) return;
+      if (this.isQuranWord(token)) this.strayWords.push(token);
+      else this.strayWords = [];
+    });
+    this.strayWords = this.strayWords.slice(-MAX_TAIL_TOKENS);
+    if (this.strayWords.length < FOREIGN_WORDS || this.isRevising(this.strayWords.slice(-FOREIGN_WORDS))) return match;
+    const near = this.words.slice(Math.max(0, this.committed - FOREIGN_BEHIND_WORDS), this.committed + FOREIGN_AHEAD_WORDS)
+      .map((word) => word.normalizedText);
+    const unlike = this.strayWords.filter((token) => !BETWEEN_AYAHS.has(token)
+      && !near.some((word) => charDistance(token, word) <= 0.5 || word.includes(token) || token.includes(word)));
+    if (unlike.length < FOREIGN_UNLIKE_WORDS) return match;
+    const index = this.committed;
+    const op: AlignmentOp = { kind: "substitution", index, heard: unlike[0], cost: 1, confidence: 1 };
+    this.strayWords = [];
+    this.unmatchedFinal = [];
+    this.unmatchedFinalConfidences = [];
+    this.carry = [];
+    this.carryConfidences = [];
+    this.splitTail = null;
+    this.markRevealed(this.words[index]);
+    this.committed = index + 1;
+    this.committedCurrent = this.words[index];
+    this.provisional = null;
+    this.provisionalIndex = -1;
+    this.stats.committedRevealCount += 1;
+    return this.result(match.confidence, true, clockNow(), [op]);
+  }
+
+  /**
+   * Whether words among these, `run` in a row, were read before: the reader went back to
+   * revise. A run of three has to open an ayah.
+   */
+  private isRevising(heard: string[], run: 2 | 3 = 2) {
+    const same = (token: string, index: number) => {
+      const word = this.words[index].normalizedText;
+      return word === token || this.alternates[index] === token || charDistance(token, word) <= 0.34;
+    };
+    for (let index = Math.max(0, this.committed - REVISION_WORDS); index + run <= this.committed; index += 1) {
+      if (run === 3 && this.words[index].position !== 1) continue;
+      for (let k = 0; k + run <= heard.length; k += 1) {
+        let at = 0;
+        while (at < run && same(heard[k + at], index + at)) at += 1;
+        if (at === run) return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * A recognizer that ends an item at every word sends «يا» alone and «أيها» after it, where
    * the Mushaf has one word. The first half waits for the next item, to be placed with it.
    */
-  feed(event: LiveTranscriptInput): LiveMatch<W> {
+  private feedPlaced(event: LiveTranscriptInput): LiveMatch<W> {
     if (event.isFinal) event = this.withoutSplitTail(event);
     const raw = event.isFinal ? event.text.trim().split(/\s+/).filter(Boolean) : [];
     const lastTokens = raw.length ? tokens(raw[raw.length - 1]) : [];

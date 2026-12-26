@@ -105,6 +105,36 @@ describe("recitation mistakes", () => {
     expect(left.reading?.verseKey).toBe("2:67");
   });
 
+  // One word an item with its confidence, as the live recognizer sends them.
+  const wordByWord = (words: CanonicalQuranWord[], said: string, confidence = 0.97) => {
+    const tokens = said.split(" ");
+    return recite(words, tokens, tokens.map(() => [confidence]));
+  };
+
+  it("another ayah read at the start of the ayah due is a mistake within a few words", () => {
+    const foreign = ayahWords(2, 255).slice(9, 17).join(" ");
+    const { flagged, reading } = wordByWord(range(67, 1, 6), `${ayah(67, 1)} ${foreign}`);
+    expect(flagged.get("67:2:1")).toBe("mistake");
+    expect(reading?.verseKey).toBe("67:1");
+    // The same words barely made out are no evidence of it.
+    expect(wordByWord(range(67, 1, 6), `${ayah(67, 1)}`).flagged.size).toBe(0);
+    const words = `${ayah(67, 1)} ${foreign}`.split(" ");
+    expect(recite(range(67, 1, 6), words, words.map((_, at) => [at < ayahWords(67, 1).length ? 0.97 : 0.5])).flagged.size).toBe(0);
+  });
+
+  it("the isti'adha, the closing words and going back to revise are not another ayah", () => {
+    const between = ["أعوذ بالله من الشيطان الرجيم", "صدق الله العظيم", `${ayah(67, 1)} ${ayah(67, 2)}`, ayah(67, 2)];
+    for (const said of between) {
+      expect(wordByWord(range(67, 1, 6), `${ayah(67, 1)} ${ayah(67, 2)} ${said} ${ayah(67, 3)}`).flagged.size).toBe(0);
+    }
+  });
+
+  it("going back to an ayah that opens like the ayah due is not a mistake", () => {
+    // 3:160 and 3:192 open as the ayah after them does.
+    expect(wordByWord(range(3, 159, 163), `${ayah(3, 160)} ${ayah(3, 160)}`).flagged.size).toBe(0);
+    expect(wordByWord(range(3, 192, 195), `${ayah(3, 192)} ${ayah(3, 193)} ${ayah(3, 192)}`).flagged.size).toBe(0);
+  });
+
   it("repeating an ayah is not a mistake", () => {
     expect(mulk(1, 1, 2, 3).flagged.size).toBe(0);
   });
