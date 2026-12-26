@@ -47,9 +47,10 @@ export interface NativeRecitationMatch<W extends CanonicalQuranWord = CanonicalQ
   confirmedWordKeys: ReadonlySet<string>;
   /**
    * The next word while it is still being said, and how much of it was said (0..1), from a
-   * partial that ends in its first letters. Display only.
+   * partial that ends in its first letters. Display only. `wrong`: the reader is stopped on
+   * this word, having gone wrong inside it after that much.
    */
-  saying: { word: W; part: number } | null;
+  saying: { word: W; part: number; wrong?: boolean } | null;
   /** Display state per `verseKey:position`, from the shared recitation state engine. */
   wordFeedback: ReadonlyMap<string, NativeWordFeedback>;
   /** Engine states that changed in this event (for mistake/correction cues). */
@@ -160,6 +161,8 @@ export interface NativeMatcherOptions {
 export interface TranscriptContext {
   audioReliable?: boolean;
   confirmationEligible?: boolean;
+  /** For each word, the share of it said right before the reader went wrong inside it; 1 for a whole word. */
+  wordParts?: readonly number[];
 }
 
 export function confirmedWordKey(word: Pick<CanonicalQuranWord, "verseKey" | "position">) {
@@ -198,7 +201,9 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
   private lastResult: NativeRecitationMatch<W> | null = null;
   /** Words a partial heard exactly as written, shown as read until the final judges them. */
   private readonly early = new Set<number>();
-  private saying: { index: number; part: number } | null = null;
+  private saying: { index: number; part: number; wrong?: boolean } | null = null;
+  /** The last word the reader went wrong inside of, and how much of it he said right. */
+  private cut: { index: number; part: number } | null = null;
 
   /**
    * What was heard since the last word taken: once the reader is stopped, whether he went on past
@@ -239,6 +244,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     this.confirmedIndices.clear();
     this.early.clear();
     this.saying = null;
+    this.cut = null;
     this.sinceProgress = [];
     this.taken = 0;
     this.readingIndex = this.matcher.committedIndex() - 1;
@@ -269,8 +275,15 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     }
     this.lastEvent = eventKey;
     const committedBefore = this.matcher.committedIndex();
-    const steps = [this.step(text, itemId, isFinal, wordConfidences, context)];
-    if (isFinal) this.goOn(text, itemId, committedBefore, steps, context);
+    const tokens = text.split(" ");
+    const parts = isFinal && context?.wordParts?.length === tokens.length ? context.wordParts : null;
+    // Heard through poor audio, a letter missing from a word says nothing about the reader.
+    const judged = parts?.some((part) => part < 1) && context?.audioReliable !== false && context?.confirmationEligible !== false;
+    const steps = parts && judged
+      ? this.stepParts(tokens, parts, itemId, wordConfidences, context)
+      : [this.step(text, itemId, isFinal, wordConfidences, context)];
+    const whole = parts && judged ? tokens.filter((_, at) => parts[at] >= 1).join(" ") : text;
+    if (isFinal) this.goOn(whole, itemId, committedBefore, steps, context);
     const live = steps[steps.length - 1].live;
     const changed = new Set(steps.flatMap((step) => step.changed));
     const committed = this.matcher.committedIndex();
@@ -324,6 +337,48 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     const update = this.engine.apply(live, context);
     // Stopped on a mistake: the matcher goes back to it, and words said past it are not taken.
     if (update.rewindTo !== null) this.matcher.rewindTo(update.rewindTo);
+    return { live, changed: update.changed };
+  }
+
+  /** A final some of whose words went wrong inside: each is judged in its place between the others. */
+  private stepParts(tokens: string[], parts: readonly number[], itemId: string, wordConfidences?: number[], context?: TranscriptContext) {
+    const steps: { live: LiveMatch<W>; changed: number[] }[] = [];
+    let from = 0;
+    const whole = (to: number) => {
+      if (to > from || !steps.length) steps.push(this.step(tokens.slice(from, to).join(" "), `${itemId}~${from}`, true, wordConfidences?.slice(from, to), context));
+    };
+    parts.forEach((part, at) => {
+      if (part >= 1) return;
+      whole(at);
+      const cut = this.stepCut(normalizeQuranText(tokens[at]), part, steps[steps.length - 1].live, context);
+      if (cut) steps.push(cut);
+      from = at + 1;
+    });
+    if (from < tokens.length) whole(tokens.length);
+    return steps;
+  }
+
+  /**
+   * The word due was begun and not said to its end, or gone wrong inside: a wrong word. One that
+   * is not due (an earlier word said again) is no word read and no mistake.
+   */
+  private stepCut(text: string, part: number, last: LiveMatch<W>, context?: TranscriptContext): { live: LiveMatch<W>; changed: number[] } | null {
+    const index = this.engine.strictHoldAt ?? this.matcher.committedIndex();
+    if (this.matcher.wordAt(index)?.normalizedText !== text) return null;
+    this.cut = { index, part };
+    if (this.engine.strictHoldAt !== null) return null;
+    const live: LiveMatch<W> = {
+      ...last,
+      committedIndex: index + 1,
+      provisionalIndex: -1,
+      committedOps: [{ kind: "substitution", index, heard: text.slice(0, Math.round(part * text.length)), cost: 1, confidence: 1 }],
+      revisitOps: [],
+      confidence: 1,
+      stable: true,
+      mode: "tracking",
+    };
+    const update = this.engine.apply(live, context);
+    if (update.rewindTo === null) this.matcher.advanceTo(index + 1);
     return { live, changed: update.changed };
   }
 
@@ -486,11 +541,19 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
    */
   private updateEarly(text: string, isFinal: boolean, committed: number, hold: number | null) {
     this.early.clear();
+    if (hold !== null) {
+      // Stopped: his next try at the word shows as he says it, until then how far he got.
+      const word = this.matcher.wordAt(hold);
+      const last = normalizeQuranText(text).split(" ").pop() ?? "";
+      const part = word && !isFinal ? partSaid(last, word.normalizedText) : 0;
+      this.saying = part ? { index: hold, part } : this.cut?.index === hold ? { ...this.cut, wrong: true } : null;
+      return;
+    }
     // A final takes the words before the one being said, which goes on.
-    if (isFinal && hold === null && this.saying && this.saying.index >= committed) return;
+    if (isFinal && this.saying && this.saying.index >= committed) return;
     const before = this.saying;
     this.saying = null;
-    if (isFinal || hold !== null || this.earlyReveal === "off" || this.earlyReveal === "final") return;
+    if (isFinal || this.earlyReveal === "off" || this.earlyReveal === "final") return;
     // "whole" takes a word the recognizer spells another way; the others need its letters as written.
     const squeeze = this.earlyReveal === "whole" ? spellingSkeleton : (word: string) => word.replace(/ا+/g, "ا");
     const heard = normalizeQuranText(text).split(" ").filter(Boolean);
@@ -500,7 +563,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       const full = squeeze(word.normalizedText);
       const said = squeeze(heard[k]);
       if (!said || (k < heard.length - 1 ? said !== full : !this.lastWordHeard(said, full))) {
-        const part = k === heard.length - 1 ? partSaid(heard[k], word.normalizedText) : 0;
+        const part = partSaid(heard[k], word.normalizedText);
         // The recognizer revises its guess; the word on screen does not run backwards.
         if (part) this.saying = { index: committed + k, part: before?.index === committed + k ? Math.max(before.part, part) : part };
         break;
@@ -512,7 +575,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
 
   private sayingWord() {
     const word = this.saying && this.matcher.wordAt(this.saying.index);
-    return this.saying && word ? { word, part: this.saying.part } : null;
+    return this.saying && word ? { word, part: this.saying.part, ...(this.saying.wrong ? { wrong: true } : {}) } : null;
   }
 
   /** The last token of a partial is its whole word, and not one that may still be growing. */

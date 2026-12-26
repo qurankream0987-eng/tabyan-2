@@ -100,12 +100,14 @@ const OVERHANG = "0.5em";
  * رسم الكلمة في خط المصحف قطعة واحدة، فالحدّ تقريبي بنسبة الحروف.
  * الحشو يوسّع مساحة الطلاء فقط كي لا يُقصّ ما يمتد خارج عرض الكلمة (ذيل الواو)، والهامش
  * السالب المساوي له يلغيه، فلا يتحرك شيء في السطر.
+ * wrong: توقف القارئ أو أخطأ عند هذا الحرف؛ الأحمر على ما قاله، والخط تحت الكلمة كلها.
  */
-export function getSayingStyle(part: number, hidden: boolean): WordPresentationStyle {
+export function getSayingStyle(part: number, hidden: boolean, wrong = false): WordPresentationStyle {
   const rest = hidden ? "transparent" : "currentColor";
   const edge = `${OVERHANG} + (100% - 2 * ${OVERHANG}) * var(--tby-said)`;
-  const paint = `linear-gradient(to left, ${CURRENT} calc(${edge} - 0.08em), ${rest} calc(${edge} + 0.08em))`;
+  const paint = `linear-gradient(to left, ${wrong ? ERROR : CURRENT} calc(${edge} - 0.08em), ${rest} calc(${edge} + 0.08em))`;
   return {
+    ...(wrong ? { ...FEEDBACK.CONFIRMED_ERROR, color: undefined, textUnderlineOffset: "0.35em" } : {}),
     opacity: 1,
     transition: prefersReducedMotion() ? "none" : "--tby-said 120ms linear",
     backgroundImage: paint,

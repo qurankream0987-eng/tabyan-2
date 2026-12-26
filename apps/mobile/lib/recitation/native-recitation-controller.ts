@@ -19,6 +19,7 @@ import type {
   NativeQuranLiveMatcher,
   NativeRecitationCallbacks,
   NativeRecitationState,
+  TranscriptContext,
 } from "./native-recitation-matcher";
 import { NativeRecitationFeedback, type NativeRecitationCue } from "./native-recitation-feedback";
 
@@ -80,7 +81,7 @@ export interface NativeRecitationRuntime {
 }
 
 export interface NativeMatcherLike {
-  feed(text: string, itemId: string, isFinal: boolean, wordConfidences?: number[]): ReturnType<NativeQuranLiveMatcher["feed"]>;
+  feed(text: string, itemId: string, isFinal: boolean, wordConfidences?: number[], context?: TranscriptContext): ReturnType<NativeQuranLiveMatcher["feed"]>;
   /** Words ahead of a known place. Omitted by matchers that do not follow one. */
   expectedWords?(count?: number): string[];
 }
@@ -449,12 +450,14 @@ export class NativeRecitationControllerCore {
         if (completed) this.items.delete(completed[0]);
         else { this.fail(new Error("Too many pending transcript items")); return; }
       }
-      const wordConfidences = Array.isArray(message.wordConfidences)
-        && message.wordConfidences.every((value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1)
-        ? message.wordConfidences as number[]
-        : undefined;
+      const shares = (values: unknown) => (Array.isArray(values)
+        && values.every((value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1)
+        ? values as number[]
+        : undefined);
+      const wordConfidences = shares(message.wordConfidences);
+      const wordParts = shares(message.wordParts);
       if (isFinal) this.confirmAudio();
-      const match = this.matcher.feed(text, itemId, isFinal, wordConfidences);
+      const match = this.matcher.feed(text, itemId, isFinal, wordConfidences, wordParts && { wordParts });
       this.latency.matched(match.readingWords, message.endMs);
       this.callbacks.onMatch?.(match);
       this.publishExpected(match.diagnostics.mode);

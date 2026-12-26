@@ -46,7 +46,7 @@ export interface RecitationPageProps {
   currentVerseKey: string | null;
   currentWord: { verseKey: string; position: number } | null;
   /** الكلمة التي تُنطق الآن وما قيل منها (0..1)، للعرض فقط. */
-  sayingWord?: { verseKey: string; position: number; part: number } | null;
+  sayingWord?: { verseKey: string; position: number; part: number; wrong?: boolean } | null;
   revealedWords: Map<string, number>;
   /** حالات تغذية AI الراجعة ("verseKey:position") — لون/خط سفلي فقط. */
   wordStates?: Map<string, WordFeedbackState>;
@@ -277,8 +277,9 @@ function MushafPage({
                     : undefined;
                   const saying = recitation?.sayingWord;
                   // لا تُكشف حروف كلمة إلا حيث يكشف الوضع نفسه الكلمات تباعاً. و«سُمعت ولم تُحسم»
-                  // ليست حكماً، فلا تحجب الحروف؛ الخطأ والتلميح يحجبانها.
-                  const isSaying = !!saying && (!feedback || feedback === "HEARD_PENDING") && w.type === 0
+                  // ليست حكماً، فلا تحجب الحروف؛ والكلمة الموقوف عندها تُظهر أين أخطأ القارئ.
+                  const isSaying = !!saying && w.type === 0
+                    && (!feedback || feedback === "HEARD_PENDING" || feedback === "CONFIRMED_ERROR")
                     && saying.verseKey === w.verseKey && saying.position === w.position
                     && (recitation.hideMode === "progressive_reveal" || recitation.hideMode === "visible_review");
 
@@ -290,7 +291,7 @@ function MushafPage({
                         data-verse={w.verseKey}
                         data-pos={w.position}
                         data-type={w.type}
-                        style={isSaying ? getSayingStyle(saying.part, opacity === 0) : getWordPresentationStyle(opacity, isCurrentWord, isAudioAyah, feedback)}
+                        style={isSaying ? getSayingStyle(saying.part, opacity === 0, saying.wrong) : getWordPresentationStyle(opacity, isCurrentWord, isAudioAyah, feedback)}
                       >
                         {w.code}
                       </span>

@@ -107,6 +107,15 @@ export class QuranPhonemes {
     return ids;
   }
 
+  /** A sound the reader may hold: a long vowel, or a noon or meem drawn out. */
+  held(id: number) {
+    return /^([اۥۦں۾]|نن|مم)/.test(this.names[id]);
+  }
+
+  nasal(id: number) {
+    return /^[نم]/.test(this.names[id]);
+  }
+
   /** Every place these words are read in this order: the index of the first. */
   find(expected: readonly string[]): number[] {
     const words = expected.map(normalizeQuranText).filter(Boolean);

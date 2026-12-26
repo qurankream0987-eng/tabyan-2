@@ -106,7 +106,7 @@ const EMPTY_MATCHER_DIAGNOSTICS: MatcherDiagnostics = {
 function earlySignature(judged: LiveJudgeResult | null) {
   if (!judged) return "";
   const { saying } = judged;
-  return `${judged.readingWords}:${judged.wordFeedback.size}:${saying ? `${saying.word.verseKey}:${saying.word.position}:${saying.part}` : ""}`;
+  return `${judged.readingWords}:${judged.wordFeedback.size}:${saying ? `${saying.word.verseKey}:${saying.word.position}:${saying.part}:${saying.wrong ?? false}` : ""}`;
 }
 
 function traceAi(event: string, metadata: Record<string, unknown> = {}) {
@@ -301,7 +301,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   const [liveReveal, setLiveReveal] = useState<{
     revealedWords: Map<string, number>;
     currentWord: CanonicalQuranWord | null;
-    sayingWord?: { verseKey: string; position: number; part: number } | null;
+    sayingWord?: { verseKey: string; position: number; part: number; wrong?: boolean } | null;
     wordStates: Map<string, WordFeedbackState>;
   }>({ revealedWords: new Map(), currentWord: null, wordStates: new Map() });
   // محرك حالات الكلمات/الأخطاء فوق الـ matcher؛ كلاهما يعيش خارج React state.
@@ -985,7 +985,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       ? matcher.wordAt(matcher.committedIndex() - 1)
       : !sessionHiddenRef.current && judged?.reading ? judged.reading : current;
     const saying = judged?.saying;
-    const sayingWord = saying ? { verseKey: saying.word.verseKey, position: saying.word.position, part: saying.part } : null;
+    const sayingWord = saying ? { verseKey: saying.word.verseKey, position: saying.word.position, part: saying.part, wrong: saying.wrong } : null;
     setLiveReveal({ revealedWords, currentWord, sayingWord, wordStates });
   }, []);
 
@@ -1100,6 +1100,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
           // جودة صوت غير موثوقة: المتابعة مستمرة، لكن لا يُؤكَّد أي خطأ اعتماداً عليها.
           audioReliable: live.isAudioReliable(),
           confirmationEligible: event.confirmationEligible,
+          wordParts: event.wordParts,
         }) ?? null;
     // متابعة قارئ: الموضع فقط، بلا محرك أخطاء (القارئ ليس المستخدم).
     const match = judged?.live ? { ...judged.live, stable: judged.stable } : matcher.feed(event);
@@ -1899,8 +1900,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   const testScreenOpen = testActive && !!test.state;
   const shellBlocked = activeSheet !== null || rec.phase === "setup" || rec.phase === "result"
     || testScreenOpen || !!test.state?.finished || voiceSearchActive || !!ayahMenu || showSessionSettings;
-  // الأزرار العائمة تتبع أدوات القارئ (نقرة تُظهرها)، إلا أثناء جلسة جارية فزر الإيقاف يبقى
-  // في متناول اليد؛ وتُخفى دائماً خلف نافذة.
+  // الزر الرئيسي (التسميع) ظاهر دائماً، ولا يُخفى إلا خلف نافذة. الأزرار الأخرى تتبع أدوات
+  // القارئ (نقرة تُظهرها)، إلا أثناء جلسة جارية.
   const shellHidden = shellBlocked || (!barsVisible && !sessionActive);
   const reciteSession = sessionActive && !voiceSearchActive;
   const sessionWaiting = aiPhase === "PREPARING" || aiPhase === "REQUESTING_MIC" || aiPhase === "RECONNECTING" || aiPhase === "PROCESSING";
@@ -2201,7 +2202,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         label={fabLabel}
         state={fabState}
         disabled={fabDisabled}
-        hidden={shellHidden}
+        hidden={shellBlocked}
         onAction={handleFabAction}
         onModeChange={handleModeChange}
         actionOpensSelector={mode === "read"}

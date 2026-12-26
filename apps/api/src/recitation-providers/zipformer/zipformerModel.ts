@@ -17,6 +17,14 @@ const SHIFT_FRAMES = 48;
 const SHIFT_SECONDS = SHIFT_FRAMES / 100;
 /** A look ahead of the next chunk needs this many of its frames, and as many new ones since the last look. */
 const PEEK_FRAMES = 8;
+/**
+ * When the reader falls silent inside a word the model often finishes it for him: «الحم», then
+ * silence, is heard «الحمد». A consonant really said is within 20 dB of the voice before it, a
+ * closing one that fades within 27; one this far below was never said. (Log-power, 33 dB.)
+ */
+const SILENT = 7.6;
+const VOICE_FRAMES = 80;
+const CONSONANT_FRAMES = 9;
 
 /** One phoneme unit the model heard. */
 export interface HeardUnit {
@@ -84,7 +92,7 @@ export class ZipformerModel implements PhonemeRecognizer {
     return new ZipformerStream(
       (x, states) => this.run(x, states),
       this.initialStates(),
-      this.quran.blank,
+      this.quran,
       () => this.running < Math.max(1, this.maxConcurrent - 1),
     );
   }
@@ -131,14 +139,17 @@ class ZipformerStream implements PhonemeStream {
   private sounding: number;
   /** Frames of the next chunk already looked at. */
   private peeked = 0;
+  /** How loud the last frames were, the newest last, and how many frames came in all. */
+  private levels: number[] = [];
+  private frames = 0;
 
   constructor(
     private readonly run: RunChunk,
     private states: Record<string, Tensor>,
-    private readonly blank: number,
+    private readonly quran: QuranPhonemes,
     private readonly idle: () => boolean,
   ) {
-    this.sounding = blank;
+    this.sounding = quran.blank;
   }
 
   get heardSeconds() {
@@ -148,6 +159,8 @@ class ZipformerStream implements PhonemeStream {
   async push(audio: Float32Array): Promise<HeardUnit[]> {
     const fresh = this.fbank.push(audio);
     if (fresh.length) {
+      for (let at = 0; at < fresh.length; at += MEL_BINS) this.levels.push(Math.max(...fresh.subarray(at, at + MEL_BINS)));
+      this.frames += fresh.length / MEL_BINS;
       const joined = new Float32Array(this.features.length + fresh.length);
       joined.set(this.features);
       joined.set(fresh, this.features.length);
@@ -163,6 +176,7 @@ class ZipformerStream implements PhonemeStream {
       this.chunks += 1;
       this.peeked = 0;
     }
+    if (this.levels.length > 1000) this.levels = this.levels.slice(-CHUNK_FRAMES - VOICE_FRAMES);
     return heard;
   }
 
@@ -181,6 +195,14 @@ class ZipformerStream implements PhonemeStream {
     return heard;
   }
 
+  /** A consonant the model supplied where the voice had already stopped. */
+  private unsaid({ id, at }: HeardUnit) {
+    if (this.quran.held(id) || this.quran.nasal(id)) return false;
+    const frame = Math.round(at * 100) - (this.frames - this.levels.length);
+    const loudest = (from: number, to: number) => Math.max(...this.levels.slice(Math.max(0, from), Math.max(0, to)));
+    return loudest(frame, frame + CONSONANT_FRAMES) < loudest(frame - VOICE_FRAMES, frame) - SILENT;
+  }
+
   /** Greedy CTC: a unit is heard where it first wins a frame. Returns the unit still sounding. */
   private read(scores: Float32Array, steps: number, units: number, heard: HeardUnit[], chunkSteps = steps) {
     let current: HeardUnit | null = null;
@@ -189,11 +211,11 @@ class ZipformerStream implements PhonemeStream {
       const row = scores.subarray(step * units, (step + 1) * units);
       let best = 0;
       for (let id = 1; id < units; id++) if (row[id] > row[best]) best = id;
-      if (best !== this.blank) {
+      if (best !== this.quran.blank) {
         const probability = Math.exp(row[best]);
         if (best !== sounding) {
           current = { id: best, at: this.heardSeconds + (step * SHIFT_SECONDS) / chunkSteps, probability, scores: row.slice() };
-          heard.push(current);
+          if (!this.unsaid(current)) heard.push(current);
         } else if (current && probability > current.probability) {
           current.probability = probability;
           current.scores = row.slice();

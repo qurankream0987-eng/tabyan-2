@@ -112,6 +112,25 @@ test("a word being said is shown only as far as it was said", () => {
   assert.ok("العالمين".startsWith(last) && last !== "العالمين", last);
 });
 
+test("a letter missing from a word is told, and where", () => {
+  const { words, sounds } = ayah("1:2");
+  const heard = (units: HeardUnit[], after = 0) => {
+    const reader = new PhonemeReader(quran);
+    reader.expect(words);
+    const paced = units.map((unit) => ({ ...unit, at: unit.at * 1.8 }));
+    const settled = paced.flatMap((unit) => reader.read([unit], unit.at, "agreed").settled);
+    settled.push(...reader.read([], paced.at(-1)!.at + after, "agreed").settled);
+    return settled.map((word) => [word.text, word.part ?? 1]);
+  };
+  const short = sounds[0].slice(0, -"دُ".length);
+  assert.deepEqual(heard(say(sounds), 1.5), words.map((word) => [word, 1]));
+  assert.deepEqual(heard(say([short, ...sounds.slice(1)]), 1.5)[0], ["الحمد", 0.8]);
+  assert.deepEqual(heard(say([short]), 0.6), [], "a short breath proves nothing");
+  assert.deepEqual(heard(say([short]), 1.2), [["الحمد", 0.8]]);
+  // «العالـ...» with its long vowel still sounding.
+  assert.deepEqual(heard(say([...sounds.slice(0, 3), sounds[3].slice(0, sounds[3].indexOf("ۦ"))]), 3).length, 3);
+});
+
 test("a look ahead shows the next sounds and changes nothing", () => {
   const { words, sounds } = ayah("67:1");
   const units = say(sounds);

@@ -7,6 +7,11 @@ export interface ReadWord {
   endSeconds: number;
   /** How sure it is that this word, and not another, was said (0..1). */
   confidence: number;
+  /**
+   * Set when the reader was saying this word and went wrong inside it («الحم» for «الحمد»):
+   * the share of its letters said right before that.
+   */
+  part?: number;
 }
 
 /** Readings this much costlier than the best are dropped. */
@@ -53,6 +58,19 @@ const FAST_MISFIT = 0.25;
 /** A word this short may be swallowed whole in a fast recitation. */
 const SWALLOWED_UNITS = 4;
 const SWALLOWED_CONFIDENCE = 0.7;
+/**
+ * A consonant missing from a word, or plainly another one in its place. At a measured pace the
+ * model itself loses about one in a thousand words' consonants; past FAST it loses more, and
+ * a word gone wrong inside is not judged.
+ */
+const MISSING = 0.7;
+const OTHER_CONSONANT = 0.9;
+/** Between sounds heard less surely than this, a consonant may have gone unheard. */
+const CLEAR = 0.7;
+/** Silence after which a word left in its middle is not taken up again. */
+const CUT_SECONDS = 1;
+/** Of a pronunciation the word has elsewhere (before a stop, before another letter). */
+const SAME_WORD = 0.35;
 
 /** A word already left behind on some reading; `end === start` when none of it was heard. */
 interface Read { word: number; start: number; end: number; before: Read | null }
@@ -112,7 +130,7 @@ export class PhonemeReader {
       this.settleAgreed(settled);
     }
     const quiet = this.heard.length > 0 && heardSeconds - this.heard[this.heard.length - 1].at >= PAUSE_SECONDS;
-    if (quiet || settle === "all") this.settleHeard(settled, settle === "all");
+    if (quiet || settle === "all") this.settleHeard(settled, settle === "all", heardSeconds);
     return { settled, pending: this.pending() };
   }
 
@@ -265,7 +283,7 @@ export class PhonemeReader {
       const passed = this.count - read.end;
       const words = this.judge(read);
       if (i >= agreed && passed < FORCE_UNITS) break;
-      if (words.some((word) => word.other) && passed < OTHER_WORD_UNITS) break;
+      if (words.some((word) => word.other || word.part !== undefined) && passed < OTHER_WORD_UNITS) break;
       this.settle(read, words, out);
     }
   }
@@ -275,20 +293,80 @@ export class PhonemeReader {
   }
 
   /** After a pause the word being said is over, if it was said to its end. */
-  private settleHeard(out: ReadWord[], everything: boolean) {
+  private settleHeard(out: ReadWord[], everything: boolean, heardSeconds: number) {
     if (!this.readings.length) return;
     const index = this.bestIndex();
     const { done, current } = this.path(index);
     const position = this.positions[index];
     const finished = position === this.quran.starts[this.quran.wordOf[position] + 1] - 1;
-    if (current && (finished || everything)) done.push(current);
+    if (current && finished) done.push(current);
     for (const read of done) this.settle(read, this.judge(read), out);
+    if (!current || finished) return;
+    // The session may end in the middle of a word; that is no mistake.
+    if (everything) this.settle(current, this.judge(current).map(({ part: _part, ...word }) => word), out);
+    else if (heardSeconds - this.unit(this.count - 1).at >= CUT_SECONDS) {
+      const cut = this.brokenOff(current, position);
+      if (cut) this.settle(current, [cut], out);
+    }
+  }
+
+  /**
+   * The word being said, when the reader fell silent inside it. A long vowel or a held nasal is
+   * heard only when it ends, so while one is due, or just began, silence proves nothing.
+   */
+  private brokenOff(read: Read, position: number): ReadWord | null {
+    const { quran } = this;
+    const last = this.unit(this.count - 1).id;
+    if (read.end - read.start < 2 || quran.held(last) || quran.held(quran.units[position + 1])) return null;
+    const said = position - quran.starts[read.word] + 1;
+    if (this.fit(read, quran.unitsOf(read.word).subarray(0, said)) >= SAME_WORD) return null;
+    return this.cutAt(read, said);
+  }
+
+  /** The word as said right up to its unit `at`; null when that is not even its first letter. */
+  private cutAt(read: Read, at: number): ReadWord | null {
+    const text = this.quran.texts[read.word];
+    const letters = Math.floor((text.length * at) / this.quran.unitsOf(read.word).length);
+    if (letters < 1 || text.includes(" ")) return null;
+    return { ...this.word(text, read.start, read.end, SURE_CONFIDENCE), part: letters / text.length };
+  }
+
+  /** The first unit of the word that was left out or said as another consonant; -1 when none was. */
+  private wrongAt(read: Read, units: Uint8Array, onset: boolean): number {
+    const { quran } = this;
+    const heard = Array.from({ length: read.end - read.start }, (_, i) => this.unit(read.start + i)).filter(Boolean);
+    const width = units.length + 1;
+    const cost = new Float64Array((heard.length + 1) * width);
+    const step = (i: number, j: number) => {
+      const extra = i ? cost[(i - 1) * width + j] + quran.insertion[heard[i - 1].id] * Math.min(1, 0.3 + heard[i - 1].probability) : Infinity;
+      const missed = j ? cost[i * width + j - 1] + quran.omission[units[j - 1]] : Infinity;
+      const said = i && j ? cost[(i - 1) * width + j - 1] + this.mismatch(heard[i - 1], units[j - 1]) : Infinity;
+      return { extra, missed, said, least: Math.min(extra, missed, said) };
+    };
+    for (let i = 0; i <= heard.length; i++) for (let j = 0; j < width; j++) if (i || j) cost[i * width + j] = step(i, j).least;
+    const clear = (i: number) => (heard[i]?.probability ?? 1) >= CLEAR;
+    let wrong = -1;
+    for (let i = heard.length, j = units.length; i || j;) {
+      const { missed, said, least } = step(i, j);
+      if (said === least) {
+        if (this.mismatch(heard[i - 1], units[j - 1]) >= OTHER_CONSONANT) wrong = j - 1;
+        i -= 1;
+        j -= 1;
+      } else if (missed === least) {
+        j -= 1;
+        // A closing noon or meem fades after a long vowel («النعيم»): unheard, not left out.
+        const faded = j === units.length - 1 && quran.nasal(units[j]) && quran.held(units[j - 1]) && i > 0 && quran.held(heard[i - 1].id);
+        if (quran.omission[units[j]] >= MISSING - 0.01 && !faded && clear(i - 1) && clear(i)) wrong = j;
+      } else i -= 1;
+    }
+    // The first sound is often lost to the word before, or to the silence before it.
+    return wrong > (onset ? 1 : 0) ? wrong : -1;
   }
 
   private settle(read: Read, words: ReadWord[], out: ReadWord[]) {
-    for (const { text, startSeconds, endSeconds, confidence } of words) {
+    for (const { text, startSeconds, endSeconds, confidence, part } of words) {
       // One mushaf word may be written with a space; every client counts words by spaces.
-      for (const part of text.split(" ")) out.push({ text: part, startSeconds, endSeconds, confidence });
+      for (const piece of text.split(" ")) out.push({ text: piece, startSeconds, endSeconds, confidence, ...(part === undefined ? {} : { part }) });
     }
     this.settledUntil = read.end;
     this.settledWord = read.word;
@@ -309,7 +387,10 @@ export class PhonemeReader {
     if (!this.readings.length) return [];
     const index = this.bestIndex();
     const { done, current } = this.path(index);
-    const words: ReadWord[] = done.flatMap((read) => this.judge(read));
+    // A word gone wrong is shown as far as it was said.
+    const words: ReadWord[] = done.flatMap((read) => this.judge(read)).map((word) => (
+      word.part === undefined ? word : { ...word, text: word.text.slice(0, Math.round(word.part * word.text.length)) }
+    ));
     if (!current) return words;
     const first = this.quran.starts[current.word];
     const length = this.quran.starts[current.word + 1] - first;
@@ -379,19 +460,27 @@ export class PhonemeReader {
     const mean = sum / length;
     const right = () => [{ ...this.word(text, read.start, read.end, Math.max(mean, 0.95 - own * 0.1)), other: false }];
     const margin = (onset ? ONSET_MARGIN : OTHER_WORD_MARGIN) + FAST_MARGIN * haste;
-    if (own < margin) return right();
+    const wrong = own >= MISSING - 0.01 && !haste ? this.wrongAt(read, units, !!onset) : -1;
+    const cut = () => {
+      const word = wrong > 0 ? this.cutAt(read, wrong) : null;
+      if (!word) return null;
+      const same = quran.closest((candidate, limit) => this.fit(read, candidate, limit), length, SAME_WORD);
+      return same?.text === text ? null : [{ ...word, other: false }];
+    };
+    if (own < margin) return (length * 2 >= units.length && cut()) || right();
     // Barely begun, then left: the start of a word said again, not a word.
     if (length * 2 < units.length && length <= 2) return [];
 
     const closest = quran.closest((candidate, limit) => this.fit(read, candidate, limit), length, own - margin + 0.001);
     if (closest && closest.cost <= 0.3 * length) {
       if (closest.text === text) return right();
-      return [{ ...this.word(closest.text, read.start, read.end, Math.max(mean, SURE_CONFIDENCE)), other: true }];
+      // Half the word said right: it was this word, gone wrong, not another.
+      return (wrong * 2 >= units.length && cut()) || [{ ...this.word(closest.text, read.start, read.end, Math.max(mean, SURE_CONFIDENCE)), other: true }];
     }
     // The word with others around it: "قال ... الله".
     const split = this.splitExtra(read, units, own);
     if (split) return split;
-    if (own <= (0.35 + FAST_MISFIT * haste) * units.length) return right();
+    if (own <= (0.35 + FAST_MISFIT * haste) * units.length) return cut() ?? right();
     const heard = Array.from({ length }, (_, i) => this.unit(read.start + i)?.id ?? quran.blank);
     const spelled = quran.spell(heard);
     return spelled.length >= 2 ? [{ ...this.word(spelled, read.start, read.end, mean * 0.8), other: true }] : [];

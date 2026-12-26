@@ -26,6 +26,8 @@ export interface TranscriptEvent {
   confidence?: number;
   /** ثقة المتعرّف في كل كلمة من النص بالترتيب، إن وفرها. */
   wordConfidences?: number[];
+  /** لكل كلمة: نسبة ما قيل منها صحيحاً قبل الخطأ داخلها؛ 1 لكلمة قيلت كاملة. */
+  wordParts?: number[];
   /** طوابع كلمات إن وفرها المزود (ms من بداية الجلسة) */
   words?: { text: string; startMs?: number; endMs?: number; confidence?: number }[];
   /** زمن استلام الحدث (لقياس الكمون) */

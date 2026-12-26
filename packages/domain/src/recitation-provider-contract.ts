@@ -74,6 +74,8 @@ export type ProviderObservation =
       confidenceHint?: number;
       /** The provider's confidence (0..1) in each whitespace-separated word of the transcript. */
       wordConfidences?: number[];
+      /** For each word, the share of it (0..1) said right before the reader went wrong inside it; 1 for a word said whole. */
+      wordParts?: number[];
       confirmationEligible?: boolean;
       timingHint?: { startMs?: number; endMs?: number };
     })
@@ -124,6 +126,7 @@ export type NormalizedRecitationEvent =
       textIsDelta: boolean;
       confidenceHint?: number;
       wordConfidences?: number[];
+      wordParts?: number[];
       confirmationEligible?: boolean;
       timingHint?: { startMs?: number; endMs?: number };
     })
@@ -161,6 +164,7 @@ export interface MatcherTranscriptInput {
   isFinal: boolean;
   confidence?: number;
   wordConfidences?: number[];
+  wordParts?: number[];
   receivedAt: number;
   itemId: string;
   confirmationEligible?: boolean;
@@ -196,6 +200,7 @@ export class NormalizedTranscriptMatcherBridge {
       isFinal: event.type === "final",
       ...(event.confidenceHint === undefined ? {} : { confidence: event.confidenceHint }),
       ...(event.wordConfidences === undefined ? {} : { wordConfidences: event.wordConfidences }),
+      ...(event.wordParts === undefined ? {} : { wordParts: event.wordParts }),
       receivedAt: event.timestamp,
       itemId,
       ...(event.confirmationEligible === undefined
@@ -304,11 +309,14 @@ export function normalizeProviderObservation(
         : undefined;
       const startMs = observation.timingHint?.startMs;
       const endMs = observation.timingHint?.endMs;
-      const wordConfidences = Array.isArray(observation.wordConfidences)
-        && observation.wordConfidences.length <= 4096
-        && observation.wordConfidences.every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1)
-        ? observation.wordConfidences
-        : undefined;
+      const shares = (values: unknown): number[] | undefined => (
+        Array.isArray(values) && values.length <= 4096
+        && values.every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1)
+          ? values
+          : undefined
+      );
+      const wordConfidences = shares(observation.wordConfidences);
+      const wordParts = shares(observation.wordParts);
       return {
         ...base,
         type: observation.completeness,
@@ -316,6 +324,7 @@ export function normalizeProviderObservation(
         textIsDelta: observation.textIsDelta ?? false,
         ...(confidenceHint === undefined ? {} : { confidenceHint }),
         ...(wordConfidences === undefined ? {} : { wordConfidences }),
+        ...(wordParts === undefined ? {} : { wordParts }),
         ...(observation.confirmationEligible === undefined
           ? {}
           : { confirmationEligible: observation.confirmationEligible }),

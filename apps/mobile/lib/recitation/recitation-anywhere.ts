@@ -1,5 +1,5 @@
 import { queryTokens, searchQuran, type QuranSearchIndex } from "@workspace/tabyan-domain/quran-search";
-import type { NativeQuranLiveMatcher, NativeRecitationMatch } from "./native-recitation-matcher";
+import type { NativeQuranLiveMatcher, NativeRecitationMatch, TranscriptContext } from "./native-recitation-matcher";
 
 /** Where a reading that started anywhere in the Quran is: its first word. */
 export interface RecitationLocation {
@@ -138,7 +138,7 @@ function withoutOpenings(tokens: string[]) {
   return out;
 }
 
-type FeedArgs = [text: string, itemId: string, isFinal: boolean, wordConfidences?: number[]];
+type FeedArgs = [text: string, itemId: string, isFinal: boolean, wordConfidences?: number[], context?: TranscriptContext];
 
 /** Finals kept while a place is looked for, replayed to its matcher once it is found. */
 const MAX_BUFFER = 12;
@@ -298,7 +298,7 @@ function emptyMatch(): NativeRecitationMatch {
     readingWords: 0,
     revealedWords: new Map(),
     confirmedWordKeys: new Set(),
-    wordFeedback: new Map(),
+    saying: null, wordFeedback: new Map(),
     changedWordStates: [],
     stopped: false,
     confidence: 0,

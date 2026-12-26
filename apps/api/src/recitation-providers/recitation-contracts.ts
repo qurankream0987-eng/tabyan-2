@@ -103,6 +103,7 @@ export function normalizeTranscriptEvent(
     completeness: event.isFinal ? "final" : "partial",
     ...(event.confidence === undefined ? {} : { confidenceHint: event.confidence }),
     ...(event.wordConfidences === undefined ? {} : { wordConfidences: event.wordConfidences }),
+    ...(event.wordParts === undefined ? {} : { wordParts: event.wordParts }),
     ...(event.confirmationEligible === undefined
       ? {}
       : { confirmationEligible: event.confirmationEligible }),

@@ -393,6 +393,7 @@ export function attachRecitationRealtime(server: Server) {
         confirmationEligible: normalized.confirmationEligible,
         confidence: normalized.confidenceHint,
         wordConfidences: normalized.wordConfidences,
+        wordParts: normalized.wordParts,
         // Where in the session's audio the last word ends: the client times its appearance from it.
         endMs: event.endMs,
         eventId: normalized.providerEventId,
