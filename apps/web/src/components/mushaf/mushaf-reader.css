@@ -1932,7 +1932,7 @@
 
 /* ═══ ورقة الطبعة المدنية ملء الشاشة ══════════════════════════════════
    الهاتف: الورقة تملأ الشاشة من الحافة إلى الحافة (data-fit="fill")، وأدوات القارئ
-   (الشريط العلوي والأزرار العائمة) مخفية افتراضياً وتعلو الورقة عند إظهارها بنقرة —
+   (الشريط العلوي والأزرار الجانبية) مخفية افتراضياً وتعلو الورقة عند إظهارها بنقرة —
    لا تُزيحها. هامشا الورقة (الجزء · السورة / رقم الصفحة) خارج شبكة أسطر QCF. */
 .tby-page-margin {
   position: absolute;
@@ -1961,11 +1961,12 @@
 .tby-reader[data-fit="fill"] .tby-mushaf-paper { box-shadow: none; }
 
 @media (max-width: 767px) {
-  /* لا هوامش محجوزة للأدوات: منطقة القراءة هي الشاشة كلها (ما عدا المناطق الآمنة). */
+  /* منطقة القراءة هي الشاشة كلها (ما عدا المناطق الآمنة)، إلا مكان الزر الرئيسي الظاهر
+     دائماً أسفلها: لا يغطي آخر الأسطر. */
   .tby-reader,
   .tby-reader[data-mode] {
     --reader-top: env(safe-area-inset-top, 0px);
-    --reader-bottom: env(safe-area-inset-bottom, 0px);
+    --reader-bottom: calc(var(--fab-size, 60px) + 20px + env(safe-area-inset-bottom, 0px));
   }
   /* اللوحات الفعلية (شريط الجلسة، مشغّل الاستماع) تبقى محجوزة كي لا تغطي آخر الأسطر. */
   .tby-reader[data-mode]:has(.tby-session-bar) { --reader-bottom: var(--reader-session-height, 104px); }
