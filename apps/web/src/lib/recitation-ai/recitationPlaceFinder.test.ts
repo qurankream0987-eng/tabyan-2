@@ -85,6 +85,12 @@ describe("following a reader who reads another place than the open one", () => {
     expect(wrong).toEqual(["41 at 41:5 moves  flags 41:1:1corrected"]);
   }, 120_000);
 
+  it("tells surahs apart by their opening letters, whatever is misheard after them", () => {
+    const { state, say } = reader(1);
+    say(["الر", "تلك", "ايات", "الكتاب", "المبين", "اكان", "للناس", "قرءانا", "عربيا", "لعلكم", "تعقلون"]);
+    expect(state.moves).toEqual(["12:1:1"]);
+  });
+
   it("never moves a reader who reads on from the open page", () => {
     for (const page of [1, 2, 50, 106, 293, 440, 502, 531, 562, 582, 596, 601]) {
       const { state, say } = reader(page);

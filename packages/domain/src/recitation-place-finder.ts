@@ -102,9 +102,13 @@ export class RecitationPlaceFinder {
       if (run > best) { second = best; best = run; end = at; }
       else if (run > second) second = run;
     }
-    if (best < MIN_RUN || best - second < RUN_MARGIN) return null;
+    if (best < MIN_RUN) return null;
     const start = end - best + 1;
     const first = this.words[start];
+    // A surah heard from its very first word needs no wider margin: «الر» and «طسم» tell apart
+    // surahs whose first ayah goes on alike.
+    const margin = start === this.surahStart.get(first.surah) ? 1 : RUN_MARGIN;
+    if (best - second < margin) return null;
     if (next !== undefined) {
       const current = this.words[next];
       const sameSurah = first.surah === current.surah;
