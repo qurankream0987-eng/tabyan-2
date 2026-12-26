@@ -80,6 +80,7 @@ import {
 import AssignmentSubmissionNotice, { type AssignmentSubmission } from "./AssignmentSubmissionNotice";
 import { trpc } from "@/providers/trpc";
 import { authStore } from "@/lib/auth";
+import { useMushafSignIn } from "@/lib/mushaf-only";
 import type { WordFeedbackState } from "@/lib/mushaf/word-presentation";
 import { readAccountStorage, writeAccountStorage } from "@/lib/account-storage";
 
@@ -153,6 +154,7 @@ const SIGN_IN_FIRST = "تبيان AI يحتاج إلى حساب: سجّل الد
 
 export default function MushafReader({ page, accountId, onClose, onNavigate, bookmarks, toggleBookmark, assignment = null }: Props) {
   const isDemo = authStore.isDemo;
+  const signIn = useMushafSignIn();
   const storageUserKey = isDemo ? "demo" : accountId;
   const containerRef = useRef<HTMLDivElement>(null);
   const pageBoxRef   = useRef<HTMLDivElement>(null);
@@ -873,6 +875,10 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       setStartingRecitation(false);
       // زائر، أو انتهت جلسته: الخدمة تعمل، والمطلوب تسجيل الدخول لا فحص الاتصال.
       const signedOut = (error as { data?: { code?: string } | null })?.data?.code === "UNAUTHORIZED";
+      if (signedOut && signIn) {
+        signIn();
+        return false;
+      }
       setLaunchError(signedOut ? SIGN_IN_FIRST : "تعذّر بدء الجلسة — تحقق من الاتصال ثم أعد المحاولة");
       traceAi("RECITATION_SESSION_START_FAILED");
       return false;

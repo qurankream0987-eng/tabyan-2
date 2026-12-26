@@ -210,7 +210,8 @@ function serveSpa(mountPath: string, distDir: string | undefined) {
   });
 }
 
-serveSpa("/tabyan-staff-preview", process.env.TABYAN_STAFF_PREVIEW_DIST);
+// The Mushaf-only trial site has no staff screens.
+if (process.env.VITE_MUSHAF_ONLY !== "1") serveSpa("/tabyan-staff-preview", process.env.TABYAN_STAFF_PREVIEW_DIST);
 serveSpa("/", process.env.TABYAN_WEB_DIST);
 
 export default app;

@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { TRPCProvider } from "@/providers/trpc";
 import { TrainingConsentHost } from "@/components/recitation/TrainingConsentHost";
 import { lazy, Suspense, useState, useCallback, useEffect, useSyncExternalStore } from "react";
+import { MUSHAF_ONLY } from "@/lib/mushaf-only";
 import ToastHost from "@/components/app/Toast";
 import SplashScreen from "@/components/app/SplashScreen";
 import { initPrayerNotifications } from "@/lib/prayer-notifications";
@@ -95,6 +96,8 @@ const AdminSessionRoom = lazy(() => import("@/pages/admin/AdminSessionRoom"));
 const AdminSettings = lazy(() => import("@/pages/admin/AdminSettings"));
 const AdminAuditLog = lazy(() => import("@/pages/admin/AdminAuditLog"));
 
+const MushafOnly = lazy(() => import("@/pages/MushafOnly"));
+
 function PrayerNotificationBootstrap() {
   const token = useSyncExternalStore(
     authStore.subscribe,
@@ -119,6 +122,7 @@ export default function App() {
   // شاشة الترحيب للمستخدم الجديد فقط: القرار يعتمد على حالة الحساب لا على الجهاز وحده —
   // من له جلسة، أو سبق لحساب حقيقي الدخول على هذا الجهاز (يبقى بعد Logout)، أو رآها سابقاً، لا تُعرض له
   const [showSplash, setShowSplash] = useState(() => {
+    if (MUSHAF_ONLY) return false;
     try {
       // الضيف يبدأ من شاشة الترحيب؛ فتح الدخول الصريح أصبح من زرها أو من الهيدر.
       if (new URLSearchParams(window.location.search).get("auth") === "login") return false;
@@ -142,7 +146,7 @@ export default function App() {
 
   return (
     <TRPCProvider>
-      <PrayerNotificationBootstrap />
+      {!MUSHAF_ONLY && <PrayerNotificationBootstrap />}
       <TooltipProvider>
         <svg width="0" height="0" aria-hidden="true" focusable="false" style={{ position: "absolute" }}>
           <defs>
@@ -155,6 +159,14 @@ export default function App() {
         {showSplash && <SplashScreen onDone={onSplashDone} />}
         <BrowserRouter basename={import.meta.env.BASE_URL}>
           <Suspense fallback={<div className="flex h-screen w-screen items-center justify-center"><div className="w-10 h-10 border-4 border-burgundy dark:border-gold border-t-transparent rounded-full animate-spin"></div></div>}>
+            {MUSHAF_ONLY ? (
+            <Routes>
+              <Route path="/mushaf" element={<MushafOnly />} />
+              <Route path="/privacy" element={<PrivacyPolicy />} />
+              <Route path="/terms" element={<TermsOfService />} />
+              <Route path="*" element={<Navigate to="/mushaf" replace />} />
+            </Routes>
+            ) : (
             <Routes>
               <Route path="/" element={<GuestHome />} />
               <Route path="/privacy" element={<PrivacyPolicy />} />
@@ -263,6 +275,7 @@ export default function App() {
               {/* 404 */}
               <Route path="*" element={<NotFound />} />
             </Routes>
+            )}
           </Suspense>
         </BrowserRouter>
         <Toaster />

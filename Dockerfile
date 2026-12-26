@@ -29,6 +29,9 @@ ARG RAILWAY_BUCKET_URL_STYLE
 ARG BUILD_ASSETS_BASE_URL
 RUN node tools/scripts/build-assets.mjs fetch
 
+# Staging only: "1" builds a site that is the Mushaf and nothing else.
+ARG VITE_MUSHAF_ONLY
+
 # Live recitation models (providers "tilawi" and "zipformer"), pinned and checksum-verified.
 # onnxruntime-node ships binaries for every platform; keep only linux.
 RUN node tools/scripts/fetch-asr-model.mjs \

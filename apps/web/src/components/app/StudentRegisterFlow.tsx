@@ -6,6 +6,7 @@ import Icon from "./Icon";
 import PhoneField from "./PhoneField";
 import PasswordResetForm from "./PasswordResetForm";
 import { authStore } from "@/lib/auth";
+import { homeFor, MUSHAF_ONLY } from "@/lib/mushaf-only";
 import { loginWebSession } from "@/lib/web-login";
 import { loginIdentifierTarget } from "@/lib/login-identifier";
 import { isWebLoginPending } from "@/lib/web-auth-runtime";
@@ -269,7 +270,7 @@ export default function StudentRegisterFlow({
     // تفعيلها خطوة اختيارية لاحقة من صفحة الحساب، بعد اكتمال التسجيل وكلمة السر
     toast(`أهلاً ${name} 🎉`, "success");
     onClose();
-    navigate(role === "teacher" ? "/teacher" : role === "admin" ? "/admin" : "/student/home");
+    navigate(homeFor(role));
   };
 
   /** الدخول بالبصمة — خيار إضافي فقط؛ عند فشلها يبقى الدخول بكلمة السر متاحاً */
@@ -281,7 +282,7 @@ export default function StudentRegisterFlow({
       authStore.set(s.token, s.role, s.name);
       toast(`أهلاً ${s.name} 🎉`, "success");
       onClose();
-      navigate(s.role === "teacher" ? "/teacher" : s.role === "admin" ? "/admin" : "/student/home");
+      navigate(homeFor(s.role));
     } catch (e) {
       setErr(userFacingErrorMessage(e, "تعذّر الدخول بالبصمة — استخدم كلمة السر"));
     }
@@ -322,7 +323,7 @@ export default function StudentRegisterFlow({
       // جهاز بلا مصادقة حيوية — إكمال عادي بكلمة السر فقط
       toast(`أهلاً ${fullName.trim()} 🎉`, "success");
       onClose();
-      navigate("/student/home");
+      navigate(homeFor("student"));
     } catch (e) {
       const message = userFacingErrorMessage(e, "تعذّر إكمال التسجيل — حاول مرة أخرى");
       if (message.includes("الرقم مسجل مسبقاً")) setStep("phone");
@@ -335,7 +336,7 @@ export default function StudentRegisterFlow({
   const finishAfterBiometric = (activated: boolean) => {
     toast(activated ? "تم تفعيل الدخول بالبصمة 🎉" : `أهلاً ${fullName.trim()} 🎉`, "success");
     onClose();
-    navigate("/student/home");
+    navigate(homeFor("student"));
   };
 
   /** تفعيل البصمة (وجه أو إصبع) عبر WebAuthn — اختياري؛ فشله أو إلغاؤه لا يمنع إكمال التسجيل */
@@ -493,7 +494,7 @@ export default function StudentRegisterFlow({
       {step === "choice" && (
         <div>
           <StepHeader title="ابدأ رحلتك مجاناً" sub="سجّل الدخول إلى حسابك أو أنشئ حساب طالب جديداً" />
-          {googleClient.data?.clientId ? (
+          {googleClient.data?.clientId && !MUSHAF_ONLY ? (
             <>
               <button
                 type="button"
@@ -693,7 +694,7 @@ export default function StudentRegisterFlow({
       {step === "login" && (
         <div>
           <StepHeader title="تسجيل الدخول" sub="استخدم رقم الهاتف أو البريد أو اسم المستخدم مع كلمة السر" />
-          {googleClient.data?.clientId ? (
+          {googleClient.data?.clientId && !MUSHAF_ONLY ? (
             <>
               <button
                 type="button"

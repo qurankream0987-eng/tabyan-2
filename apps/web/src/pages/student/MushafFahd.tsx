@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router";
 import Icon from "@/components/app/Icon";
@@ -8,6 +8,8 @@ import { cachedPageCount, clearMushafCache, purgeLegacyMushafCaches } from "@/li
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { readAccountStorage, writeAccountStorage } from "@/lib/account-storage";
 import { authStore } from "@/lib/auth";
+import { api } from "@/lib/api";
+import { MUSHAF_ONLY, useMushafSignIn } from "@/lib/mushaf-only";
 import { trpc } from "@/providers/trpc";
 import { pageOfAyah } from "@/lib/mushaf/page-index";
 import { canRecite, type MushafAssignment } from "@/lib/recitation-assignments";
@@ -101,13 +103,24 @@ export default function MushafFahd() {
   });
   const accountId = isDemo ? "demo" : (meQuery.data?.id ?? null);
 
-  return <MushafFahdAccount key={accountId ?? "guest"} accountId={accountId} />;
+  // Where the reader is, kept while signing in changes the account under it.
+  const place = useRef<number | null | undefined>(undefined);
+
+  return <MushafFahdAccount key={accountId ?? "guest"} accountId={accountId} place={place} />;
 }
 
-function MushafFahdAccount({ accountId }: { accountId: string | null }) {
+function MushafFahdAccount({ accountId, place }: { accountId: string | null; place: RefObject<number | null | undefined> }) {
+  const signIn = useMushafSignIn();
   const [tab, setTab]             = useState<"surahs" | "juz" | "bookmarks">("surahs");
   const [search, setSearch]       = useState("");
-  const [reader, setReader]       = useState<number | null>(null);
+  // The Mushaf-only site opens on a page, not on the index.
+  const [reader, setReader]       = useState<number | null>(() => {
+    if (!MUSHAF_ONLY) return null;
+    if (place.current !== undefined) return place.current;
+    const last = parseInt(readAccountStorage(accountId, LS_LAST_PAGE) ?? "", 10);
+    return last >= 1 && last <= TOTAL_PAGES ? last : 1;
+  });
+  useEffect(() => { place.current = reader; }, [place, reader]);
   const [lastPage, setLastPage]   = useState<number | null>(null);
   const [bookmarks, setBookmarks] = useState<number[]>([]);
   const [savedCount, setSavedCount] = useState(0);
@@ -233,8 +246,19 @@ function MushafFahdAccount({ accountId }: { accountId: string | null }) {
         </p>
       </div>
 
+      {signIn && (
+        <button
+          type="button"
+          onClick={() => { if (authStore.isLoggedIn) void api.logout().finally(() => authStore.clear()); else signIn(); }}
+          className="mx-auto flex items-center gap-2 rounded-full border border-burgundy/25 px-6 py-2.5 font-readex text-sm font-bold text-burgundy btn-press"
+        >
+          <Icon name="user" size={16} />
+          {authStore.isLoggedIn ? "تسجيل الخروج" : "تسجيل الدخول للتسميع"}
+        </button>
+      )}
+
       {/* بطاقات المزايا */}
-      <div className="grid grid-cols-3 gap-2.5">
+      {!MUSHAF_ONLY && <div className="grid grid-cols-3 gap-2.5">
         {([
           { icon: "quran"   as const, label: "القرآن الكريم",  to: null },
           { icon: "mosque"  as const, label: "مواقيت الصلاة",  to: "/student/prayer-times" },
@@ -261,7 +285,7 @@ function MushafFahdAccount({ accountId }: { accountId: string | null }) {
             </div>
           );
         })}
-      </div>
+      </div>}
 
       {/* حالة القراءة دون اتصال */}
       {savedCount > 0 && (
