@@ -8,7 +8,7 @@ export interface ProviderSelectionEnvironment {
   nabrOneShotTest?: string | undefined;
 }
 
-/** Tilawi serves every environment; Nabr is a gated one-shot test in development. */
+/** Tilawi or the zipformer serves every environment, whichever is named; Nabr is a gated one-shot test in development. */
 export function selectSpeechRecognitionProvider(
   environment: ProviderSelectionEnvironment,
 ): SpeechRecognitionProvider["name"] | null {
@@ -21,5 +21,5 @@ export function selectSpeechRecognitionProvider(
       ? "nabr"
       : null;
   }
-  return provider === "tilawi" ? provider : null;
+  return provider === "tilawi" || provider === "zipformer" ? provider : null;
 }

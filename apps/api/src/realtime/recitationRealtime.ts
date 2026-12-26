@@ -11,6 +11,8 @@ import { TILAWI_INPUT_SAMPLE_RATE_HZ, TilawiStreamingProvider } from "../recitat
 import { decodeAudioFrame, MAX_BASE64_AUDIO_CHARS } from "./recitationAudioFrame";
 import { isRecitationAudioCodec, RECITATION_AUDIO_CODECS, type RecitationAudioCodec } from "@workspace/tabyan-domain/recitation-audio-codec";
 import { sharedTilawiModel } from "../recitation-providers/tilawi/tilawiModel";
+import { ZIPFORMER_INPUT_SAMPLE_RATE_HZ, ZipformerStreamingProvider } from "../recitation-providers/zipformer/ZipformerStreamingProvider";
+import { sharedZipformerModel } from "../recitation-providers/zipformer/zipformerModel";
 import { NabrQrcSpeechProvider } from "../recitation-providers/NabrQrcSpeechProvider";
 import { NabrQrcOneShotTestGate } from "../recitation-providers/nabr-qrc-one-shot-test";
 import { qrcIntervalSummary } from "../recitation-providers/nabr-qrc-diagnostics";
@@ -52,7 +54,8 @@ type AuthenticatedUser = { id: string };
 
 /** PCM16 rate a provider is fed, which the client is told to send in the ready message. */
 function providerInputSampleRateHz(name: string) {
-  return name === "tilawi" ? TILAWI_INPUT_SAMPLE_RATE_HZ : 24_000;
+  if (name === "tilawi") return TILAWI_INPUT_SAMPLE_RATE_HZ;
+  return name === "zipformer" ? ZIPFORMER_INPUT_SAMPLE_RATE_HZ : 24_000;
 }
 
 /**
@@ -143,10 +146,12 @@ function isSafeBase64Audio(value: unknown): value is string {
 
 export function attachRecitationRealtime(server: Server) {
   // Load the in-process model at startup so the first recitation is not delayed.
-  if (liveTranscriptionEnabled() && selectedProvider() === "tilawi") {
-    sharedTilawiModel().then(
-      () => logger.info("Tilawi recitation model loaded"),
-      (error: unknown) => logger.error({ err: error }, "Tilawi recitation model unavailable"),
+  const provider = liveTranscriptionEnabled() ? selectedProvider() : null;
+  if (provider === "tilawi" || provider === "zipformer") {
+    const model: Promise<unknown> = provider === "tilawi" ? sharedTilawiModel() : sharedZipformerModel();
+    model.then(
+      () => logger.info({ provider }, "Recitation model loaded"),
+      (error: unknown) => logger.error({ err: error, provider }, "Recitation model unavailable"),
     );
   }
   const wss = new WebSocketServer({ noServer: true, maxPayload: 48 * 1024, perMessageDeflate: false });
@@ -549,6 +554,12 @@ export function attachRecitationRealtime(server: Server) {
       provider.connect();
     };
 
+    const connectZipformer = () => {
+      logger.info("recitation realtime zipformer connection attempt");
+      provider = new ZipformerStreamingProvider(providerEvents("zipformer"));
+      provider.connect();
+    };
+
     const connectNabr = (session: NabrQrcSessionContext) => {
       if (process.env.NODE_ENV !== "development"
         || process.env.NABR_QRC_ONE_SHOT_TEST !== "true") {
@@ -740,6 +751,7 @@ export function attachRecitationRealtime(server: Server) {
                });
              }
             if (selected === "nabr") connectNabr(session);
+            else if (selected === "zipformer") connectZipformer();
             else connectTilawi();
           } catch {
             clientError(ws, "AUTH_FAILED", "تعذر التحقق من جلسة التسميع");

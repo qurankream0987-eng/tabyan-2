@@ -29,9 +29,10 @@ ARG RAILWAY_BUCKET_URL_STYLE
 ARG BUILD_ASSETS_BASE_URL
 RUN node tools/scripts/build-assets.mjs fetch
 
-# Live recitation model (provider "tilawi"), pinned and checksum-verified.
+# Live recitation models (providers "tilawi" and "zipformer"), pinned and checksum-verified.
 # onnxruntime-node ships binaries for every platform; keep only linux.
 RUN node tools/scripts/fetch-asr-model.mjs \
+ && node tools/scripts/fetch-zipformer-model.mjs \
  && rm -rf node_modules/onnxruntime-node/bin/napi-v6/darwin node_modules/onnxruntime-node/bin/napi-v6/win32
 
 RUN PORT=5173 BASE_PATH=/ npm run build --workspace @workspace/tabyan \
@@ -41,7 +42,8 @@ RUN PORT=5173 BASE_PATH=/ npm run build --workspace @workspace/tabyan \
 ENV NODE_ENV=production \
     TABYAN_WEB_DIST=/app/apps/web/dist/public \
     TABYAN_STAFF_PREVIEW_DIST=/app/apps/staff-preview/dist/public \
-    TABYAN_TILAWI_MODEL_DIR=/app/apps/api/models/tilawi
+    TABYAN_TILAWI_MODEL_DIR=/app/apps/api/models/tilawi \
+    TABYAN_ZIPFORMER_MODEL_DIR=/app/apps/api/models/zipformer
 
 WORKDIR /app/apps/api
 CMD ["node", "--enable-source-maps", "dist/index.mjs"]

@@ -56,6 +56,9 @@ export default function MemorizeSheet({
     >
       {canStart && (
         <section className="space-y-2 pt-1" aria-label="عرض الآيات أثناء التلاوة">
+          <p className="tby-sheet-muted font-readex text-[12px] leading-relaxed" data-testid="ai-feedback-notice">
+            التصحيح الآلي قد يخطئ، ولا يغني عن القراءة على معلّم متقن.
+          </p>
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="عرض الآيات">
             {[
               { value: false, label: "إظهار الآيات", icon: "eye" as const },

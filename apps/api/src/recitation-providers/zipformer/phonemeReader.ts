@@ -1,0 +1,369 @@
+import type { QuranPhonemes } from "./quranPhonemes";
+import type { HeardUnit } from "./zipformerModel";
+
+export interface ReadWord {
+  text: string;
+  startSeconds: number;
+  endSeconds: number;
+  /** How sure it is that this word, and not another, was said (0..1). */
+  confidence: number;
+}
+
+/** Readings this much costlier than the best are dropped. */
+const BEAM = 6;
+/** With more readings than this open (lost, or sounds that fit nowhere), only the nearest stay. */
+const MAX_READINGS = 5_000;
+/** Moving to another place: where the reader is known to be, nearby, anywhere. */
+const JUMP_EXPECTED = 1.6;
+const JUMP_NEAR = 2;
+const JUMP_FAR = 4;
+const NEAR_WORDS = 40;
+/** Leaving a word before its end, per unit left. */
+const UNFINISHED = 0.3;
+/** A word is settled once every reading this close to the best has it. */
+const AGREEMENT = 1;
+const MAX_AGREEING = 300;
+/** A word this many units back is settled on the best reading, agreed or not. */
+const FORCE_UNITS = 14;
+/** A word other than the expected one waits for this many units after it. */
+const OTHER_WORD_UNITS = 3;
+/** With nothing heard for this long, a finished word is settled without the next one. */
+const PAUSE_SECONDS = 0.45;
+/** The model may miss the first sounds after a pause this long; that is no mistake. */
+const ONSET_SECONDS = 0.6;
+/** Another word is taken only when it fits the sounds this much better than the mushaf's. */
+const OTHER_WORD_MARGIN = 0.75;
+/** The first word after a silence starts blurred, so it takes more to call it another word. */
+const ONSET_MARGIN = 1.5;
+/** The clients' bar for a mistake, given to a word that fits clearly better than the expected one. */
+const SURE_CONFIDENCE = 0.88;
+/** Log-probability gap at which a unit is surely not the other one. */
+const SURE_GAP = 4;
+const HISTORY_UNITS = 256;
+
+/** A word already left behind on some reading; `end === start` when none of it was heard. */
+interface Read { word: number; start: number; end: number; before: Read | null }
+interface Reading { cost: number; before: Read | null; start: number }
+
+/** Working space of one step, over the whole mushaf; steps never overlap, so all readers share it. */
+interface Scratch { cost: Float32Array; before: (Read | null)[]; start: Int32Array; touched: Int32Array }
+const scratches = new WeakMap<QuranPhonemes, Scratch>();
+function scratchOf(quran: QuranPhonemes): Scratch {
+  let scratch = scratches.get(quran);
+  if (!scratch) {
+    const size = quran.units.length;
+    scratch = { cost: new Float32Array(size).fill(Infinity), before: new Array<Read | null>(size).fill(null), start: new Int32Array(size), touched: new Int32Array(size) };
+    scratches.set(quran, scratch);
+  }
+  return scratch;
+}
+
+/**
+ * Follows a recitation through the mushaf from the phonemes heard.
+ *
+ * Every unit moves a set of readings, each "the reader is at this unit of the mushaf",
+ * along the Quran's whole text: on to the next unit, past one that was missed, over one that
+ * does not belong, or, dearly, to the start of any other word. The cheapest reading says
+ * where the reader is and which sounds belong to which word. It does not decide that the word
+ * was said right: each word is then held against its own sounds, and when another Quran word
+ * fits them clearly better, that one is reported. A mistake is therefore never read over.
+ */
+export class PhonemeReader {
+  private positions = new Int32Array(0);
+  private readings: Reading[] = [];
+  private readonly heard: HeardUnit[] = [];
+  /** Units heard so far; `heard` keeps the last of them. */
+  private count = 0;
+  private dropped = 0;
+  private expected = new Set<number>();
+  private expectedKey = "";
+  /** Units before this one belong to words already settled. */
+  private settledUntil = 0;
+
+  constructor(private readonly quran: QuranPhonemes) {}
+
+  /** The words ahead of the reader, where the client follows them. Empty: anywhere. */
+  expect(words: readonly string[]) {
+    const key = words.join(" ");
+    if (key === this.expectedKey) return;
+    this.expectedKey = key;
+    this.expected = new Set(this.quran.find(words));
+  }
+
+  /** `heardSeconds`: how much audio the units heard so far cover. */
+  read(units: readonly HeardUnit[], heardSeconds: number, settle: "agreed" | "all"): { settled: ReadWord[]; pending: ReadWord[] } {
+    const settled: ReadWord[] = [];
+    for (const unit of units) {
+      this.step(unit);
+      this.settleAgreed(settled);
+    }
+    const quiet = this.heard.length > 0 && heardSeconds - this.heard[this.heard.length - 1].at >= PAUSE_SECONDS;
+    if (quiet || settle === "all") this.settleHeard(settled, settle === "all");
+    return { settled, pending: this.pending() };
+  }
+
+  private unit(at: number) {
+    return this.heard[at - this.dropped];
+  }
+
+  /** The cost of `unit` standing where the mushaf has `id`; small when the model itself wavered. */
+  private mismatch(unit: HeardUnit, id: number) {
+    const cost = this.quran.substitution[id * this.quran.size + unit.id];
+    if (cost <= 0.15) return cost;
+    return cost * Math.min(1, Math.max(0, (unit.scores[unit.id] - unit.scores[id]) / SURE_GAP));
+  }
+
+  private step(unit: HeardUnit) {
+    const { quran } = this;
+    const at = this.count;
+    this.heard.push(unit);
+    this.count += 1;
+    if (this.heard.length > HISTORY_UNITS) { this.heard.shift(); this.dropped += 1; }
+    const onset = at === 0 || unit.at - this.unit(at - 1).at >= ONSET_SECONDS;
+    const scratch = scratchOf(quran);
+    let touched = 0;
+    let best = Infinity;
+    const offer = (position: number, cost: number, before: Read | null, start: number) => {
+      if (cost > best + BEAM || cost >= scratch.cost[position]) return;
+      if (scratch.cost[position] === Infinity) scratch.touched[touched++] = position;
+      scratch.cost[position] = cost;
+      scratch.before[position] = before;
+      scratch.start[position] = start;
+      if (cost < best) best = cost;
+    };
+    const matches = new Float32Array(quran.size);
+    for (let id = 0; id < quran.size; id++) matches[id] = this.mismatch(unit, id);
+    const match = (position: number) => matches[quran.units[position]];
+
+    let bestLeave = Infinity;
+    let leave: Read | null = null;
+    let here = -1;
+    const insertion = quran.insertion[unit.id] * Math.min(1, 0.3 + unit.probability);
+    // The best reading first: what it costs bounds the rest.
+    const first = this.readings.length ? this.bestIndex() : 0;
+    for (let n = 0; n < this.positions.length; n++) {
+      const i = n === 0 ? first : n <= first ? n - 1 : n;
+      let position = this.positions[i];
+      let { cost, before, start } = this.readings[i];
+      offer(position, cost + insertion, before, start);
+      const word = quran.wordOf[position];
+      const left = cost + UNFINISHED * Math.min(3, quran.starts[word + 1] - 1 - position);
+      if (left < bestLeave) {
+        bestLeave = left;
+        leave = { word, start, end: at, before };
+        here = word;
+      }
+      // On to the next unit, over any number of missed ones.
+      while (cost <= best + BEAM && position + 1 < quran.units.length) {
+        const from = quran.wordOf[position];
+        position += 1;
+        if (quran.wordOf[position] !== from) {
+          before = { word: from, start, end: at, before };
+          start = at;
+        }
+        offer(position, cost + match(position), before, start);
+        // Sounds the model missed right after a silence are not the reader's omission.
+        cost += quran.omission[quran.units[position]] * (onset ? 0.5 : 1);
+      }
+    }
+
+    const enter = (word: number, cost: number) => {
+      const first = quran.starts[word];
+      const end = quran.starts[word + 1];
+      for (let position = first, missed = 0; position < end && position < first + 3 && cost + missed <= best + BEAM; position++) {
+        offer(position, cost + missed + match(position), leave, at);
+        missed += quran.omission[quran.units[position]] * (onset ? 0.5 : 1);
+      }
+    };
+    const base = leave ? bestLeave : 0;
+    if (here >= 0) {
+      for (let word = Math.max(0, here - NEAR_WORDS); word < Math.min(quran.texts.length, here + NEAR_WORDS); word++) enter(word, base + JUMP_NEAR);
+    }
+    for (const place of this.expected) for (let word = place; word < Math.min(quran.texts.length, place + 3); word++) enter(word, base + (leave ? JUMP_EXPECTED : 0));
+    const far = base + (leave ? JUMP_FAR : this.expected.size ? 2 : 0);
+    if (far <= best + BEAM) for (const word of quran.startingWith[unit.id]) offer(quran.starts[word], far + match(quran.starts[word]), leave, at);
+
+    let kept: number[] = [];
+    for (let i = 0; i < touched; i++) if (scratch.cost[scratch.touched[i]] <= best + BEAM) kept.push(scratch.touched[i]);
+    for (let beam = BEAM - 0.5; kept.length > MAX_READINGS && beam > 0; beam -= 0.5) {
+      kept = kept.filter((position) => scratch.cost[position] <= best + beam);
+    }
+    this.positions = Int32Array.from(kept).sort();
+    this.readings = Array.from(this.positions, (position) => ({ cost: scratch.cost[position] - best, before: scratch.before[position], start: scratch.start[position] }));
+    for (let i = 0; i < touched; i++) {
+      scratch.cost[scratch.touched[i]] = Infinity;
+      scratch.before[scratch.touched[i]] = null;
+    }
+  }
+
+  /** Words of a reading not settled yet: those left behind, oldest first, and the one being said. */
+  private path(index: number): { done: Read[]; current: Read | null } {
+    const { before, start } = this.readings[index];
+    const from = this.settledUntil;
+    const done: Read[] = [];
+    for (let read = before; read && read.end > from; read = read.before) if (read.start >= from) done.push(read);
+    // A word settled at a pause may still get a trailing sound; it is not said again.
+    const current = start >= from && this.count > from ? { word: this.quran.wordOf[this.positions[index]], start, end: this.count, before } : null;
+    return { done: done.reverse(), current };
+  }
+
+  private bestIndex() {
+    let best = 0;
+    for (let i = 1; i < this.readings.length; i++) if (this.readings[i].cost < this.readings[best].cost) best = i;
+    return best;
+  }
+
+  private settleAgreed(out: ReadWord[]) {
+    if (!this.readings.length) return;
+    const best = this.path(this.bestIndex()).done;
+    if (!best.length) return;
+    let agreed = best.length;
+    const rivals = this.readings.flatMap((reading, index) => (reading.cost <= AGREEMENT ? [index] : []));
+    if (rivals.length > MAX_AGREEING) agreed = 0;
+    else for (const index of rivals) {
+      const other = this.path(index).done;
+      let same = 0;
+      while (same < agreed && same < other.length && this.sameWord(best[same], other[same])) same += 1;
+      agreed = same;
+      if (!agreed) break;
+    }
+    for (let i = 0; i < best.length; i++) {
+      const read = best[i];
+      const passed = this.count - read.end;
+      const words = this.judge(read);
+      if (i >= agreed && passed < FORCE_UNITS) break;
+      if (words.some((word) => word.other) && passed < OTHER_WORD_UNITS) break;
+      this.settle(read, words, out);
+    }
+  }
+
+  private sameWord(a: Read, b: Read) {
+    return this.quran.texts[a.word] === this.quran.texts[b.word] && Math.abs(a.end - b.end) <= 1;
+  }
+
+  /** After a pause the word being said is over, if it was said to its end. */
+  private settleHeard(out: ReadWord[], everything: boolean) {
+    if (!this.readings.length) return;
+    const index = this.bestIndex();
+    const { done, current } = this.path(index);
+    const position = this.positions[index];
+    const finished = position === this.quran.starts[this.quran.wordOf[position] + 1] - 1;
+    if (current && (finished || everything)) done.push(current);
+    for (const read of done) this.settle(read, this.judge(read), out);
+  }
+
+  private settle(read: Read, words: ReadWord[], out: ReadWord[]) {
+    for (const { text, startSeconds, endSeconds, confidence } of words) {
+      // One mushaf word may be written with a space; every client counts words by spaces.
+      for (const part of text.split(" ")) out.push({ text: part, startSeconds, endSeconds, confidence });
+    }
+    this.settledUntil = read.end;
+    // Readings that split the sounds elsewhere would say settled sounds twice.
+    const keep = this.readings.map((reading, i) => ({ reading, position: this.positions[i] })).filter(({ reading, position }) => {
+      if (reading.start >= read.end) return true;
+      return this.quran.wordOf[position] === read.word && reading.start === read.start;
+    });
+    if (keep.length && keep.length < this.readings.length) {
+      this.positions = Int32Array.from(keep, ({ position }) => position);
+      this.readings = keep.map(({ reading }) => reading);
+      const best = this.readings[this.bestIndex()].cost;
+      for (const reading of this.readings) reading.cost -= best;
+    }
+  }
+
+  private pending(): ReadWord[] {
+    if (!this.readings.length) return [];
+    const index = this.bestIndex();
+    const { done, current } = this.path(index);
+    const words: ReadWord[] = done.flatMap((read) => this.judge(read));
+    if (!current) return words;
+    const first = this.quran.starts[current.word];
+    const length = this.quran.starts[current.word + 1] - first;
+    const said = this.positions[index] - first + 1;
+    if (said >= length) return [...words, ...this.judge(current)];
+    // Only the part already said is shown, so a hidden word is not given away early.
+    const text = this.quran.texts[current.word];
+    const letters = Math.floor((text.length * said) / length);
+    if (letters >= 2 && this.fit(current, this.quran.unitsOf(current.word).subarray(0, said)) < OTHER_WORD_MARGIN) {
+      words.push(this.word(text.slice(0, letters), current.start, current.end, 0.5));
+    }
+    return words;
+  }
+
+  private word(text: string, start: number, end: number, confidence: number): ReadWord {
+    return { text, startSeconds: this.unit(start)?.at ?? 0, endSeconds: (this.unit(end - 1)?.at ?? 0) + 0.08, confidence };
+  }
+
+  /** Cost of the units heard in `read` against a pronunciation; gives up beyond `limit`. */
+  private fit(read: { start: number; end: number }, units: ArrayLike<number>, limit = Infinity, freeStart = false): number {
+    const { quran } = this;
+    const m = units.length;
+    let row = new Float32Array(m + 1);
+    for (let j = 1; j <= m; j++) row[j] = freeStart && j <= 2 && m > 2 ? 0 : row[j - 1] + quran.omission[units[j - 1]];
+    for (let at = Math.max(read.start, this.dropped); at < read.end; at++) {
+      const unit = this.unit(at);
+      const next = new Float32Array(m + 1);
+      const extra = quran.insertion[unit.id] * Math.min(1, 0.3 + unit.probability);
+      next[0] = row[0] + extra;
+      let least = next[0];
+      for (let j = 1; j <= m; j++) {
+        next[j] = Math.min(row[j - 1] + this.mismatch(unit, units[j - 1]), row[j] + extra, next[j - 1] + quran.omission[units[j - 1]]);
+        if (next[j] < least) least = next[j];
+      }
+      if (least >= limit) return least;
+      row = next;
+    }
+    return row[m];
+  }
+
+  /** What was really said where the mushaf has this word. */
+  private judge(read: Read): (ReadWord & { other: boolean })[] {
+    const { quran } = this;
+    const text = quran.texts[read.word];
+    const length = read.end - read.start;
+    if (length <= 0) return [];
+    const units = quran.unitsOf(read.word);
+    const onset = read.start === 0 || (this.unit(read.start - 1) && this.unit(read.start).at - this.unit(read.start - 1).at >= ONSET_SECONDS);
+    const own = this.fit(read, units, Infinity, !!onset);
+    let sum = 0;
+    for (let at = read.start; at < read.end; at++) sum += this.unit(at)?.probability ?? 1;
+    const mean = sum / length;
+    const right = () => [{ ...this.word(text, read.start, read.end, Math.max(mean, 0.95 - own * 0.1)), other: false }];
+    const margin = onset ? ONSET_MARGIN : OTHER_WORD_MARGIN;
+    if (own < margin) return right();
+    // Barely begun, then left: the start of a word said again, not a word.
+    if (length * 2 < units.length && length <= 2) return [];
+
+    const closest = quran.closest((candidate, limit) => this.fit(read, candidate, limit), length, own - margin + 0.001);
+    if (closest && closest.cost <= 0.3 * length) {
+      if (closest.text === text) return right();
+      return [{ ...this.word(closest.text, read.start, read.end, Math.max(mean, SURE_CONFIDENCE)), other: true }];
+    }
+    // The word with others around it: "قال ... الله".
+    const split = this.splitExtra(read, units, own);
+    if (split) return split;
+    if (own <= 0.35 * units.length) return right();
+    const heard = Array.from({ length }, (_, i) => this.unit(read.start + i)?.id ?? quran.blank);
+    const spelled = quran.spell(heard);
+    return spelled.length >= 2 ? [{ ...this.word(spelled, read.start, read.end, mean * 0.8), other: true }] : [];
+  }
+
+  private splitExtra(read: Read, units: Uint8Array, own: number) {
+    if (read.end - read.start < 5) return null;
+    let best: { cut: number; before: boolean; cost: number } | null = null;
+    for (let cut = read.start + 2; cut <= read.end - 2; cut++) {
+      for (const before of [true, false]) {
+        const cost = this.fit(before ? { start: cut, end: read.end } : { start: read.start, end: cut }, units);
+        if (cost < OTHER_WORD_MARGIN && cost < own - 1.5 && (!best || cost < best.cost)) best = { cut, before, cost };
+      }
+    }
+    if (!best) return null;
+    const { cut, before } = best;
+    const extra = before ? { start: read.start, end: cut } : { start: cut, end: read.end };
+    const size = extra.end - extra.start;
+    const other = this.quran.closest((candidate, limit) => this.fit(extra, candidate, limit), size, 0.3 * size);
+    const own_ = { ...this.word(this.quran.texts[read.word], before ? cut : read.start, before ? read.end : cut, 0.95), other: false };
+    const words = other ? [{ ...this.word(other.text, extra.start, extra.end, SURE_CONFIDENCE), other: true }] : [];
+    return before ? [...words, own_] : [own_, ...words];
+  }
+}

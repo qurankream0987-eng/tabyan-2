@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { gunzipSync } from "node:zlib";
+import type { CanonicalTranscriptEvent } from "../types";
+import { MEL_BINS, StreamingFbank } from "./fbank";
+import { PhonemeReader } from "./phonemeReader";
+import { QuranPhonemes, type PhonemeRow } from "./quranPhonemes";
+import type { HeardUnit, PhonemeRecognizer } from "./zipformerModel";
+import { ZipformerStreamingProvider } from "./ZipformerStreamingProvider";
+
+const dir = import.meta.dirname;
+const rows = JSON.parse(gunzipSync(readFileSync(path.join(dir, "quran-phonemes.json.gz"))).toString("utf8")) as PhonemeRow[];
+const quran = new QuranPhonemes(readFileSync(path.join(dir, "tokens.txt"), "utf8"), rows);
+
+const ayah = (key: string) => {
+  const row = rows.find(([name]) => name === key)!;
+  return { words: row[1], sounds: row[2].map((ids) => ids.map((id) => quran.names[id]).join("")) };
+};
+
+/** The units of these words, said evenly; "|" is a second of silence. */
+function say(sounds: readonly string[], from = 0): HeardUnit[] {
+  let at = from;
+  return sounds.flatMap((word) => {
+    if (word === "|") { at += 1; return []; }
+    return quran.tokenize(word).map((id) => {
+      at += 0.12;
+      const scores = new Float32Array(quran.size).fill(-12);
+      scores[id] = -0.01;
+      return { id, at, probability: 0.99, scores };
+    });
+  });
+}
+
+/** Everything heard, unit by unit, then the end of the session. */
+function read(units: HeardUnit[], expected: readonly string[] = []) {
+  const reader = new PhonemeReader(quran);
+  reader.expect(expected);
+  const words = units.flatMap((unit) => reader.read([unit], unit.at, "agreed").settled);
+  words.push(...reader.read([], (units.at(-1)?.at ?? 0) + 1, "all").settled);
+  return words.map((word) => word.text);
+}
+
+test("the reference covers the mushaf and leaves no word without sounds", () => {
+  assert.equal(rows.length, 6236);
+  assert.ok(rows.every(([, words, units]) => words.length === units.length && units.every((list) => list.length > 0)));
+});
+
+test("a correct reading comes back word for word, wherever it starts", () => {
+  for (const key of ["1:2", "2:5", "7:176", "19:1", "67:3", "112:4"]) {
+    assert.deepEqual(read(say(ayah(key).sounds)), ayah(key).words, key);
+  }
+});
+
+test("another word of the Quran is reported as said, not read over", () => {
+  const { words, sounds } = ayah("67:1");
+  const wrong = [...sounds];
+  wrong[words.indexOf("الملك")] = "لكِتَاابُ";
+  const heard = read(say(wrong), words);
+  assert.equal(heard[words.indexOf("الملك")], "الكتاب");
+  assert.deepEqual(heard.filter((word) => word !== "الكتاب"), words.filter((word) => word !== "الملك"));
+});
+
+test("a word left out is not reported", () => {
+  const { words, sounds } = ayah("67:1");
+  const skipped = words.indexOf("الملك");
+  assert.deepEqual(read(say(sounds.filter((_, at) => at !== skipped)), words), words.filter((_, at) => at !== skipped));
+});
+
+test("going back after a pause repeats only what was said again", () => {
+  const { words, sounds } = ayah("67:1");
+  assert.deepEqual(read(say([...sounds.slice(0, 4), "|", ...sounds.slice(2)]), words), [...words.slice(0, 4), ...words.slice(2)]);
+});
+
+test("sounds the model misses after a silence are not a mistake", () => {
+  const { words, sounds } = ayah("1:4");
+  assert.deepEqual(read(say(sounds).slice(2), words), words);
+});
+
+test("the last word settles in a pause, once", () => {
+  const { words, sounds } = ayah("112:1");
+  const reader = new PhonemeReader(quran);
+  const units = say(sounds);
+  const settled = units.flatMap((unit) => reader.read([unit], unit.at, "agreed").settled);
+  const end = units.at(-1)!.at;
+  for (const later of [0.5, 1, 1.5]) settled.push(...reader.read([], end + later, "agreed").settled);
+  assert.deepEqual(settled.map((word) => word.text), words);
+});
+
+test("a word being said is shown only as far as it was said", () => {
+  const { words, sounds } = ayah("1:2");
+  const reader = new PhonemeReader(quran);
+  reader.expect(words);
+  const units = say(sounds);
+  const { pending } = reader.read(units.slice(0, -2), units.at(-3)!.at, "agreed");
+  const last = pending.at(-1)!.text;
+  assert.ok("العالمين".startsWith(last) && last !== "العالمين", last);
+});
+
+test("features do not depend on how the audio is cut", () => {
+  const audio = Float32Array.from({ length: 16_000 }, (_, n) => 0.3 * Math.sin((2 * Math.PI * 440 * n) / 16_000));
+  const whole = new StreamingFbank().push(audio);
+  const cut = new StreamingFbank();
+  const parts: number[] = [];
+  for (let at = 0; at < audio.length; at += 777) parts.push(...cut.push(audio.subarray(at, at + 777)));
+  assert.deepEqual(parts, [...whole]);
+  assert.equal(whole.length % MEL_BINS, 0);
+  const frame = whole.subarray(50 * MEL_BINS, 51 * MEL_BINS);
+  // 440 Hz falls in the 14th of 80 mel bins between 20 and 7600 Hz.
+  assert.ok(Math.abs(frame.indexOf(Math.max(...frame)) - 14) <= 1);
+});
+
+test("the provider sends every word in one final and acknowledges the last commit", async () => {
+  const { words, sounds } = ayah("112:1");
+  const units = say(sounds);
+  const model: PhonemeRecognizer = {
+    quran,
+    createStream() {
+      let seconds = 0;
+      return {
+        get heardSeconds() { return seconds; },
+        async push(audio) {
+          const before = seconds;
+          seconds += audio.length / 16_000;
+          return units.filter((unit) => unit.at > before && unit.at <= seconds);
+        },
+      };
+    },
+  };
+  const finals: CanonicalTranscriptEvent[] = [];
+  let ready = false;
+  const finalized = new Promise<string | undefined>((resolve, reject) => {
+    const provider = new ZipformerStreamingProvider({
+      onReady: () => { ready = true; },
+      onTranscript: (event) => { if (event.isFinal) finals.push(event); },
+      onProviderEvent: () => {},
+      onFinalized: resolve,
+      onError: (message) => reject(new Error(message)),
+      onClose: () => {},
+    }, async () => model);
+    provider.connect();
+    setImmediate(() => {
+      for (let i = 0; i < 20; i++) provider.appendAudioPcm16(Buffer.alloc(3200));
+      provider.commit(true, "end");
+    });
+  });
+  assert.equal(await finalized, "end");
+  assert.ok(ready);
+  assert.equal(finals.map((event) => event.text).join(" "), words.join(" "));
+  assert.equal(new Set(finals.map((event) => event.itemId)).size, finals.length);
+});

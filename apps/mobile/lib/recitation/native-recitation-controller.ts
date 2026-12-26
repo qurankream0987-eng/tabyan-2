@@ -87,7 +87,7 @@ export interface NativeMatcherLike {
 
 const SOCKET_OPEN = 1;
 /** Providers told to settle what they heard at the reader's pauses, not on a timer that may cut a word. */
-const PAUSE_COMMIT_PROVIDERS = new Set(["tilawi"]);
+const PAUSE_COMMIT_PROVIDERS = new Set(["tilawi", "zipformer"]);
 const PAUSE_COMMIT_SECONDS = 0.8;
 const PAUSE_CHECK_INTERVAL_MS = 200;
 /** The recorder's rate, and 50 ms of it a message: audio waits half as long in the phone as with 100 ms. */

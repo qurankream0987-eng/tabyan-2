@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { selectSpeechRecognitionProvider } from "./providerSelection";
 
-test("Tilawi is the only provider selectable by name alone", () => {
+test("Tilawi and the zipformer are the only providers selectable by name alone", () => {
+  assert.equal(selectSpeechRecognitionProvider({ provider: "zipformer", nodeEnv: "production" }), "zipformer");
   assert.equal(selectSpeechRecognitionProvider({ provider: "tilawi", nodeEnv: "production", nabrEnabled: "true" }), "tilawi");
   for (const provider of ["openai", "nvidia", "speechmatics", "tarteel", "unknown", undefined]) {
     assert.equal(selectSpeechRecognitionProvider({ provider, nodeEnv: "production" }), null);

@@ -57,7 +57,7 @@ export interface SpeechRecognitionProviderEvents {
  * Provider credentials never cross this boundary to the Native client.
  */
 export interface SpeechRecognitionProvider {
-  readonly name: "tilawi" | "nabr";
+  readonly name: "tilawi" | "zipformer" | "nabr";
   /** Start provider setup; readiness and failures arrive through events. */
   connect(): void;
   /** Accept one base64 audio chunk from the authenticated gateway. */
@@ -73,7 +73,7 @@ export interface SpeechRecognitionProvider {
   stats?(): Record<string, number | string>;
   /**
    * Words expected next, while a known place is being followed. Empty clears
-   * the bias (searching the Quran, or tracking lost). Tilawi only.
+   * the bias (searching the Quran, or tracking lost).
    */
   noteExpected?(words: readonly string[]): void;
 }
