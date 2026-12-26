@@ -22,6 +22,7 @@ import { RollingSamples, UtteranceSegmenter } from "./latencyTelemetry";
 import { AudioQualityMonitor, frameStats, type AudioQualitySnapshot } from "./audioQuality";
 import { gatewayErrorFailure, type TransportFailure, type TransportState } from "./aiSessionPhase";
 import { PROCESSOR_SOURCE } from "./pcm-worklet-source";
+import { PcmRateConverter } from "./pcmRateConverter";
 import { runSessionAction, waitForCleanSocketClose } from "@/lib/mushaf/session-audio-lifecycle";
 import {
   MAX_AUDIO_FILE_BYTES,
@@ -336,7 +337,8 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
   const segmenterRef = useRef(new UtteranceSegmenter());
   const providerLatenciesRef = useRef(new RollingSamples());
   const firstSpeechPartialLatenciesRef = useRef(new RollingSamples());
-  const requestedAudioSampleRateRef = useRef(24_000);
+  /** Captured audio (PCM_SAMPLE_RATE) to the rate the server asked for in its ready message. */
+  const rateConverterRef = useRef(new PcmRateConverter(PCM_SAMPLE_RATE, PCM_SAMPLE_RATE));
   /** Compact codec the gateway agreed to for this socket; without one, audio goes as base64 PCM. */
   const audioCodecRef = useRef<RecitationAudioCodec | null>(null);
   const adpcmRef = useRef(new AdpcmEncoder());
@@ -450,14 +452,15 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     const audioChunkCreatedAt = Date.now();
     const codec = audioCodecRef.current;
     let payload: string | Uint8Array;
+    const outgoing = rateConverterRef.current.convert(new Int16Array(buffer));
     if (codec) {
       // A binary frame of four or eight bits a sample, against 21 for base64 PCM.
-      const samples = Float32Array.from(new Int16Array(buffer), (sample) => sample / 0x8000);
+      const samples = Float32Array.from(outgoing, (sample) => sample / 0x8000);
       payload = codec === "adpcm" ? adpcmRef.current.encode(samples) : encodeMulaw(samples);
     } else {
       payload = JSON.stringify({
         t: "audio",
-        audio: toBase64(buffer),
+        audio: toBase64(outgoing.buffer as ArrayBuffer),
         timing: { audioChunkCreatedAt, audioChunkSentAt: Date.now() },
       });
     }
@@ -731,7 +734,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
       }
       traceAi("MIC_PERMISSION_GRANTED", { audioTracks: stream.getAudioTracks().length });
       streamRef.current = stream;
-      const context = new AudioContext({ sampleRate: requestedAudioSampleRateRef.current });
+      const context = new AudioContext({ sampleRate: PCM_SAMPLE_RATE });
       contextRef.current = context;
       const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: "application/javascript" }));
       moduleUrlRef.current = url;
@@ -829,7 +832,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     transportLatenciesRef.current.clear();
     backendProviderLatenciesRef.current.clear();
     lastProviderLatencyRef.current = null;
-    requestedAudioSampleRateRef.current = 24_000;
+    rateConverterRef.current = new PcmRateConverter(PCM_SAMPLE_RATE, PCM_SAMPLE_RATE);
     diagnosticRef.current = {
       ...diagnosticRef.current,
       audioChunkCount: 0,
@@ -1017,7 +1020,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
             providerReadyReceived = true;
             clearStartTimeout();
             traceAi("ASR_PROVIDER_READY", { provider: message.provider ?? "unknown" });
-            requestedAudioSampleRateRef.current = message.audioSampleRateHz ?? 24_000;
+            rateConverterRef.current = new PcmRateConverter(PCM_SAMPLE_RATE, message.audioSampleRateHz ?? PCM_SAMPLE_RATE);
             audioCodecRef.current = isRecitationAudioCodec(message.audioCodec) ? message.audioCodec : null;
             adpcmRef.current = new AdpcmEncoder();
             diagnosticRef.current.providerConnected = true;
