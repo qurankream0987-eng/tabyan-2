@@ -1070,7 +1070,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       strictHoldRef.current = false;
       setStrictHoldActive(false);
       setPopover(null);
-      setLiveReveal({ revealedWords: judge.matcher.revealedSnapshot(), currentWord: null, wordStates: new Map() });
+      // آية اختارها القارئ: أول كلمة منها بلون المتابعة، ليرى من أين يبدأ. وفي الإخفاء تبقى مخفية.
+      const from = place.heard.length ? null : judge.matcher.wordAt(judge.matcher.committedIndex());
+      setLiveReveal({ revealedWords: judge.matcher.revealedSnapshot(), currentWord: from, wordStates: new Map() });
       appendedMatcherPagesRef.current = new Set([place.page]);
       appendNextGeneralPage(place.page, sessionId);
       traceAi("QURAN_PLACE_MOVED", { page: place.page, verseKey: place.verseKey });
