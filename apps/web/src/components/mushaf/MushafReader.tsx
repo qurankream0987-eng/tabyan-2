@@ -46,6 +46,8 @@ import {
   loadCanonicalWordsForRange,
   type CanonicalQuranWord,
 } from "@/lib/recitation-ai/canonicalWords";
+import { RecitationPlaceFinder, type RecitationPlace } from "@workspace/tabyan-domain/recitation-place-finder";
+import { closePlace, withEarlierPlaces, type PlaceResults } from "@/lib/recitation-ai/sessionResults";
 import type { MatcherDiagnostics, QuranLiveMatcher } from "@/lib/recitation-ai/QuranLiveMatcher";
 import { createLiveJudge, type LiveJudge, type LiveJudgeResult } from "@/lib/recitation-ai/liveJudge";
 import type { LiveRevealLatencyMetrics, TranscriptEvent } from "@/lib/recitation-ai/types";
@@ -264,6 +266,12 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   const shownEarlyRef = useRef("");
   const matcherRef = useRef<QuranLiveMatcher | null>(null);
   const matcherSessionIdRef = useRef<string | null>(null);
+  /** يجد موضع التلاوة إن قرأ غير المكان المفتوح؛ null في الواجب والاختبار. */
+  const placeFinderRef = useRef<RecitationPlaceFinder | null>(null);
+  /** نصوص نهائية تصل أثناء تحميل الموضع الجديد؛ null حين لا انتقال جارياً. */
+  const movingFinalsRef = useRef<TranscriptEvent[] | null>(null);
+  const followStartIndexRef = useRef(0);
+  const earlierPlacesRef = useRef<PlaceResults[]>([]);
   const cuePlayerRef = useRef<RecitationCuePlayer | null>(null);
   const feedbackRef = useRef<RecitationFeedback | null>(null);
   const startFlightRef = useRef<Promise<boolean> | null>(null);
@@ -806,7 +814,10 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     const words = pageWords;
     if (!words.length) throw new Error("لم تُحمّل كلمات القرآن للنطاق المحدد");
     // كلمات القرآن تفرّق بين كلمة خاطئة وسماع خاطئ؛ تعذّر تحميلها لا يمنع التسميع.
-    await loadQuranSearchIndex().catch(() => null);
+    const searchIndex = await loadQuranSearchIndex().catch(() => null);
+    placeFinderRef.current = options.mode === "general" && searchIndex ? new RecitationPlaceFinder(searchIndex) : null;
+    movingFinalsRef.current = null;
+    earlierPlacesRef.current = [];
     const judge = createLiveJudge(words, { strict: aiOptionsRef.current.strict, hidden: sessionHiddenRef.current });
     judgeRef.current = judge;
     matcherRef.current = judge.matcher;
@@ -824,6 +835,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         positioned,
       });
     }
+    followStartIndexRef.current = judge.matcher.committedIndex();
     matcherSessionIdRef.current = options.sessionId;
     traceAi("QURAN_MATCHER_READY", {
       wordCount: words.length,
@@ -1002,9 +1014,78 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     publishLiveReveal(matcher.revealedSnapshot(), matcher.wordAt(matcher.committedIndex() - 1), false);
   }, [live, publishLiveReveal]);
 
+  const handleTranscriptRef = useRef<(event: TranscriptEvent) => void>(() => {});
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  /** قرأ موضعاً غير المتابَع: تُفتح صفحته وتُحكم هناك الكلمات التي قالها منه. */
+  const moveToPlace = useCallback(async (place: RecitationPlace, sessionId: string) => {
+    movingFinalsRef.current = [];
+    const words = await preloadRecitationPage(place.page).catch(() => null);
+    const waiting = movingFinalsRef.current;
+    if (!waiting || matcherSessionIdRef.current !== sessionId || !placeFinderRef.current) return;
+    movingFinalsRef.current = null;
+    placeFinderRef.current.reset();
+    const judge = words?.length
+      ? createLiveJudge(words, { strict: aiOptionsRef.current.strict, hidden: sessionHiddenRef.current })
+      : null;
+    if (judge?.setStartPosition({ verseKey: place.verseKey, wordPosition: place.position })) {
+      if (engineRef.current && !followModeRef.current) {
+        const left = closePlace(engineRef.current);
+        if (left.ayahs.length) earlierPlacesRef.current.push(left);
+      }
+      judgeRef.current = judge;
+      matcherRef.current = judge.matcher;
+      engineRef.current = judge.engine;
+      followStartIndexRef.current = judge.matcher.committedIndex();
+      confirmedEventProjectorRef.current.reset();
+      shownEarlyRef.current = "";
+      matcherCountersRef.current = { matches: 0, reveals: 0, noMatches: 0 };
+      peekedRef.current = new Set();
+      peekLevelRef.current = null;
+      strictHoldRef.current = false;
+      setStrictHoldActive(false);
+      setPopover(null);
+      setLiveReveal({ revealedWords: judge.matcher.revealedSnapshot(), currentWord: null, wordStates: new Map() });
+      appendedMatcherPagesRef.current = new Set([place.page]);
+      appendNextGeneralPage(place.page, sessionId);
+      traceAi("QURAN_PLACE_MOVED", { page: place.page, verseKey: place.verseKey });
+      if (place.page !== pageRef.current) {
+        pendingAutoFollowPageRef.current = place.page;
+        navDir.current = place.page > pageRef.current ? "next" : "prev";
+        onNavigate(place.page);
+      }
+      const now = performance.now();
+      handleTranscriptRef.current({
+        text: place.heard.join(" "),
+        itemId: `place-${place.verseKey}-${now}`,
+        isFinal: true,
+        receivedAt: now,
+        clientReceivedAt: now,
+      });
+    }
+    for (const event of waiting) handleTranscriptRef.current(event);
+  }, [appendNextGeneralPage, onNavigate, preloadRecitationPage]);
+
   const handleTranscript = useCallback((event: TranscriptEvent) => {
     if (rec.phase !== "active" || !matcherRef.current) return;
+    if (movingFinalsRef.current) {
+      if (event.isFinal) movingFinalsRef.current.push(event);
+      return;
+    }
     const matcher = matcherRef.current;
+    if (event.isFinal && placeFinderRef.current && matcherSessionIdRef.current && !testActiveRef.current) {
+      const next = engineRef.current?.strictHoldAt ?? matcher.committedIndex();
+      const place = placeFinderRef.current.hear(event.text, {
+        next: matcher.wordAt(next) ?? matcher.wordAt(next - 1),
+        placed: next - followStartIndexRef.current,
+        visiblePage: page,
+      });
+      if (place) {
+        void moveToPlace(place, matcherSessionIdRef.current);
+        return;
+      }
+    }
     live.markPipelineMilestone("matcherStartMs");
     const following = followModeRef.current;
     const judged = following
@@ -1200,6 +1281,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     test.onCommitted,
     live.isAudioReliable,
     live.markPipelineMilestone,
+    moveToPlace,
     onNavigate,
     page,
     publishLiveReveal,
@@ -1209,7 +1291,6 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   ]);
 
   // اشتراك واحد ثابت؛ المرجع يشير دائماً لأحدث معالج بقيم الصفحة/الجلسة الحالية.
-  const handleTranscriptRef = useRef(handleTranscript);
   handleTranscriptRef.current = handleTranscript;
   useEffect(() => live.subscribe((event) => handleTranscriptRef.current(event)), [live.subscribe]);
   useEffect(() => () => {
@@ -1262,7 +1343,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     if (engine) {
       // انحرافات لم تتأكد تُصنَّف unconfirmed ولا تُحتسب أخطاء في الملخص.
       engine.finalize();
-      const summary = engine.summary();
+      const earlier = earlierPlacesRef.current;
+      const summary = withEarlierPlaces(engine.summary(), earlier);
       setAiSummary(summary);
       setAiWeakest(engine.weakestAyahs(3));
       if (assignmentRange && matcher) {
@@ -1273,7 +1355,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       }
       // الاختبار يسجّل نفسه عند انتهائه؛ هنا التلاوة/الحفظ فقط. لا صوت ولا نص.
       if (historyStore && !testActiveRef.current && !followModeRef.current && summary.wordsHeard > 0) {
-        const ayahs = engine.ayahResults();
+        const ayahs = [...earlier.flatMap((place) => place.ayahs), ...engine.ayahResults()];
         const keys = ayahs.map((a) => a.verseKey).sort((a, b) => {
           const [sa, aa] = a.split(":").map(Number); const [sb, ab] = b.split(":").map(Number);
           return sa - sb || aa - ab;
@@ -1288,7 +1370,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
             words: summary.wordsHeard, confirmed: summary.confirmedMistakes, corrected: summary.correctedMistakes,
             peeks: summary.peeks, accuracy: summary.accuracyPercent,
           },
-          mistakes: engine.mistakeRecords(),
+          mistakes: [...earlier.flatMap((place) => place.mistakes), ...engine.mistakeRecords()],
           ayahs,
         });
         refreshHistory();
@@ -1462,6 +1544,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       judgeRef.current = judge;
       matcherRef.current = judge.matcher;
       engineRef.current = judge.engine;
+      placeFinderRef.current = null; // السؤال يحدد الموضع.
+      movingFinalsRef.current = null;
       shownEarlyRef.current = "";
       for (const word of words) {
         const list = canonicalPagesRef.current.get(word.page) ?? [];

@@ -21,6 +21,7 @@
     "./mushaf-page-index": "./src/mushaf-page-index.ts",
     "./mushaf-page-layout": "./src/mushaf-page-layout.ts",
     "./mushaf-page-data": "./src/mushaf-page-data.ts",
+    "./recitation-place-finder": "./src/recitation-place-finder.ts",
     "./quran-search": "./src/quran-search.ts",
     "./islamic-content": "./src/islamic-content.ts",
     "./product-registry.json": "./product-registry.json"

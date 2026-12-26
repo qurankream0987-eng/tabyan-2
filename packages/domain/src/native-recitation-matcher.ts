@@ -173,7 +173,7 @@ function tokenCount(text: string) {
  * A word with the letters a recognizer spells either way taken out: the hamza and its seat,
  * alif, ta marbuta as ha, alif maqsura as ya. Two words with one skeleton are one word read.
  */
-function spellingSkeleton(word: string) {
+export function spellingSkeleton(word: string) {
   return word.replace(/[ؤ]/g, "و").replace(/[ئى]/g, "ي").replace(/ة/g, "ه").replace(/[اأإآٱءٰ]/g, "");
 }
 
