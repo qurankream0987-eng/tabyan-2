@@ -27,6 +27,8 @@ const SILENT = 7.6;
 const VOICE_FRAMES = 80;
 const SOUND_FRAMES = 9;
 const LATE_FRAMES = 4;
+/** A long vowel, noon or meem sounds at least this long after the letter before it. */
+const DRAWN_FRAMES = 10;
 
 /** One phoneme unit the model heard. */
 export interface HeardUnit {
@@ -141,8 +143,8 @@ class ZipformerStream implements PhonemeStream {
   private sounding: number;
   /** Frames of the next chunk already looked at. */
   private peeked = 0;
-  /** The last sound was supplied by the model, not said. */
-  private supplied = false;
+  /** The frame of the last letter told when it was struck, not when it ended. */
+  private struck = 0;
   /** How loud the last frames were, the newest last, and how many frames came in all. */
   private levels: number[] = [];
   private frames = 0;
@@ -195,21 +197,25 @@ class ZipformerStream implements PhonemeStream {
     for (let frame = frames; frame < CHUNK_FRAMES; frame++) chunk.set(last, frame * MEL_BINS);
     const { scores, steps, units } = await this.run(chunk, this.states);
     const heard: HeardUnit[] = [];
-    const { supplied } = this;
+    const { struck } = this;
     this.read(scores, Math.min(steps, Math.floor((steps * frames) / SHIFT_FRAMES)), units, heard, steps);
-    this.supplied = supplied;
+    this.struck = struck;
     return heard;
   }
 
   /**
    * A sound the model supplied where the voice had already stopped. A long vowel, noon or meem
-   * that closes a word is told late, when it ends, so those are only doubted after another.
+   * that closes a word is told late, when it ends: those are looked for from the letter before.
    */
   private unsaid({ id, at }: HeardUnit) {
-    if (!this.supplied && this.quran.drawn(id)) return false;
-    const frame = Math.round(at * 100) - (this.frames - this.levels.length);
+    const first = this.frames - this.levels.length;
+    const frame = Math.round(at * 100) - first;
+    const drawn = this.quran.drawn(id);
+    const from = drawn ? Math.min(frame - LATE_FRAMES, this.struck + DRAWN_FRAMES - first) : frame - LATE_FRAMES;
     const loudest = (from: number, to: number) => Math.max(...this.levels.slice(Math.max(0, from), Math.max(0, to)));
-    return loudest(frame - LATE_FRAMES, frame + SOUND_FRAMES) < loudest(frame - VOICE_FRAMES, frame) - SILENT;
+    if (loudest(from, frame + SOUND_FRAMES) < loudest(frame - VOICE_FRAMES, frame) - SILENT) return true;
+    if (!drawn) this.struck = frame + first;
+    return false;
   }
 
   /** Greedy CTC: a unit is heard where it first wins a frame. Returns the unit still sounding. */
@@ -224,8 +230,7 @@ class ZipformerStream implements PhonemeStream {
         const probability = Math.exp(row[best]);
         if (best !== sounding) {
           current = { id: best, at: this.heardSeconds + (step * SHIFT_SECONDS) / chunkSteps, probability, scores: row.slice() };
-          this.supplied = this.unsaid(current);
-          if (!this.supplied) heard.push(current);
+          if (!this.unsaid(current)) heard.push(current);
         } else if (current && probability > current.probability) {
           current.probability = probability;
           current.scores = row.slice();
