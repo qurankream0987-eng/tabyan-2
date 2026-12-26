@@ -145,6 +145,8 @@ interface Props {
   assignment?: MushafAssignment | null;
 }
 
+const SIGN_IN_FIRST = "تبيان AI يحتاج إلى حساب: سجّل الدخول أو أنشئ حساباً من الصفحة الرئيسية، ثم ابدأ التسميع.";
+
 export default function MushafReader({ page, accountId, onClose, onNavigate, bookmarks, toggleBookmark, assignment = null }: Props) {
   const isDemo = authStore.isDemo;
   const storageUserKey = isDemo ? "demo" : accountId;
@@ -851,9 +853,11 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     let sessionId: string;
     try {
       sessionId = await rec.startSession(request, hideMode);
-    } catch {
+    } catch (error) {
       setStartingRecitation(false);
-      setLaunchError("تعذّر بدء الجلسة — تحقق من الاتصال ثم أعد المحاولة");
+      // زائر، أو انتهت جلسته: الخدمة تعمل، والمطلوب تسجيل الدخول لا فحص الاتصال.
+      const signedOut = (error as { data?: { code?: string } | null })?.data?.code === "UNAUTHORIZED";
+      setLaunchError(signedOut ? SIGN_IN_FIRST : "تعذّر بدء الجلسة — تحقق من الاتصال ثم أعد المحاولة");
       traceAi("RECITATION_SESSION_START_FAILED");
       return false;
     }
@@ -2244,6 +2248,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
             kind="error"
             label="تعذّر البدء"
             message={launchError}
+            failedLabel={launchError === SIGN_IN_FIRST ? "سجّل الدخول أولاً" : undefined}
             onOpenChange={setAiDetailsOpen}
             onRetry={rec.enabled ? () => { setLaunchError(null); handleStartRecitation({ hidden: hideVersesPref }); } : null}
             onDismiss={() => setLaunchError(null)}

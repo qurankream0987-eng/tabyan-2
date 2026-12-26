@@ -10,12 +10,14 @@ interface Props {
   label: string;
   /** رسالة الفشل للمستخدم (إن وُجدت) */
   message?: string | null;
+  /** ما حدث عند الفشل، حين لا يكون انقطاع اتصال */
+  failedLabel?: string;
   onRetry?: (() => void) | null;
   onDismiss?: (() => void) | null;
   onOpenChange?: (open: boolean) => void;
 }
 
-export default function AiStatusChip({ kind, label, message = null, onRetry = null, onDismiss = null, onOpenChange }: Props) {
+export default function AiStatusChip({ kind, label, message = null, failedLabel = "غير متصل", onRetry = null, onDismiss = null, onOpenChange }: Props) {
   const [open, setOpen] = useState(false);
   useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
@@ -31,7 +33,7 @@ export default function AiStatusChip({ kind, label, message = null, onRetry = nu
         data-testid="mushaf-ai-status-chip"
       >
         <span className="tby-mic-dot" data-kind={kind} aria-hidden />
-        <span>{failed ? "تبيان AI · غير متصل" : label}</span>
+        <span>{failed ? `تبيان AI · ${failedLabel}` : label}</span>
       </button>
       {open && (
         <div className="tby-sheet-layer" dir="rtl">
@@ -41,7 +43,7 @@ export default function AiStatusChip({ kind, label, message = null, onRetry = nu
             <div className="px-5 pt-3 pb-5" style={{ paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom, 0px))" }}>
               <div className="flex items-center gap-2 mb-2">
                 <span className="tby-mic-dot" data-kind={kind} aria-hidden />
-                <h2 className="tby-sheet-title font-readex text-base font-bold">{failed ? "تبيان AI غير متصل" : `تبيان AI · ${label}`}</h2>
+                <h2 className="tby-sheet-title font-readex text-base font-bold">{failed ? failedLabel === "غير متصل" ? "تبيان AI غير متصل" : failedLabel : `تبيان AI · ${label}`}</h2>
               </div>
               {message && <p className="tby-sheet-muted font-readex text-[13px] leading-relaxed mb-4">{message}</p>}
               <div className="flex gap-2">

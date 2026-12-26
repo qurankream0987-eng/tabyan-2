@@ -724,7 +724,10 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
       stateRef.current = "requesting_mic";
       setState("requesting_mic");
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        // The browser's call processing is tuned for conversation: it cuts drawn-out vowels and
+        // soft endings as if they were noise. The recognizer tells room noise apart itself, as
+        // it does for the app, and only needs a quiet reciter raised.
+        audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
       });
       // Permission may return after cancel/retry or a failed start. Never attach
       // the old microphone to a replacement session; stop the granted tracks.
