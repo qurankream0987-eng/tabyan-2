@@ -1978,6 +1978,9 @@
    دون تغيير المقاسات. currentColor يتبع لون الكلمة، فالكلمات المخفية في التسميع تبقى مخفية. */
 .tby-ayah-line { -webkit-text-stroke: 0.006em currentColor; paint-order: stroke fill; }
 
+/* مقدار ما نُطق من الكلمة الجارية (getSayingStyle)؛ مسجَّلة كي تتحرك بسلاسة. */
+@property --tby-said { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+
 /* إطار السورة يرسم زخارفه كلها (SurahHeaderOrnament)؛ العنوان وحده فوقه داخل الخرطوشة. */
 .tby-surah-banner .tby-surah-cartouche { width: var(--sb-title-w, 56%); }
 .tby-surah-banner .tby-surah-title { color: var(--mushaf-ink); background: transparent; }

@@ -116,6 +116,20 @@ export class PhonemeReader {
     return { settled, pending: this.pending() };
   }
 
+  /** The words not settled yet, were `units` heard next; nothing of it is kept. */
+  peek(units: readonly HeardUnit[]): ReadWord[] {
+    const { positions, readings, count, dropped } = this;
+    const heard = [...this.heard];
+    for (const unit of units) this.step(unit);
+    const pending = this.pending();
+    this.positions = positions;
+    this.readings = readings;
+    this.heard.splice(0, this.heard.length, ...heard);
+    this.count = count;
+    this.dropped = dropped;
+    return pending;
+  }
+
   private unit(at: number) {
     return this.heard[at - this.dropped];
   }
@@ -304,7 +318,7 @@ export class PhonemeReader {
     // Only the part already said is shown, so a hidden word is not given away early.
     const text = this.quran.texts[current.word];
     const letters = Math.floor((text.length * said) / length);
-    if (letters >= 2 && this.fit(current, this.quran.unitsOf(current.word).subarray(0, said)) < OTHER_WORD_MARGIN) {
+    if (letters >= 1 && this.fit(current, this.quran.unitsOf(current.word).subarray(0, said)) < OTHER_WORD_MARGIN) {
       words.push(this.word(text.slice(0, letters), current.start, current.end, 0.5));
     }
     return words;

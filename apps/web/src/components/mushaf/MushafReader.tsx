@@ -104,7 +104,9 @@ const EMPTY_MATCHER_DIAGNOSTICS: MatcherDiagnostics = {
 
 /** ما يعرضه نص جزئي زيادةً على المحكوم به: لا يُعاد الرسم إلا إن تغيّر. */
 function earlySignature(judged: LiveJudgeResult | null) {
-  return judged ? `${judged.readingWords}:${judged.wordFeedback.size}` : "";
+  if (!judged) return "";
+  const { saying } = judged;
+  return `${judged.readingWords}:${judged.wordFeedback.size}:${saying ? `${saying.word.verseKey}:${saying.word.position}:${saying.part}` : ""}`;
 }
 
 function traceAi(event: string, metadata: Record<string, unknown> = {}) {
@@ -299,6 +301,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   const [liveReveal, setLiveReveal] = useState<{
     revealedWords: Map<string, number>;
     currentWord: CanonicalQuranWord | null;
+    sayingWord?: { verseKey: string; position: number; part: number } | null;
     wordStates: Map<string, WordFeedbackState>;
   }>({ revealedWords: new Map(), currentWord: null, wordStates: new Map() });
   // محرك حالات الكلمات/الأخطاء فوق الـ matcher؛ كلاهما يعيش خارج React state.
@@ -469,6 +472,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       hideAyahMarkers: aiReveal && sessionHidden && sessionHideMarkers,
       currentVerseKey: rec.currentVerseKey,
       currentWord: aiReveal ? liveReveal.currentWord : null,
+      sayingWord: aiReveal ? liveReveal.sayingWord : null,
       revealedWords: aiReveal ? liveReveal.revealedWords : rec.revealedWords,
       wordStates: aiReveal ? liveReveal.wordStates : undefined,
     };
@@ -980,7 +984,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     const currentWord = rewound && matcher
       ? matcher.wordAt(matcher.committedIndex() - 1)
       : !sessionHiddenRef.current && judged?.reading ? judged.reading : current;
-    setLiveReveal({ revealedWords, currentWord, wordStates });
+    const saying = judged?.saying;
+    const sayingWord = saying ? { verseKey: saying.word.verseKey, position: saying.word.position, part: saying.part } : null;
+    setLiveReveal({ revealedWords, currentWord, sayingWord, wordStates });
   }, []);
 
   /**

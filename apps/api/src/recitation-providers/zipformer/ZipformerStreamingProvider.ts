@@ -14,7 +14,9 @@ const TAIL_SECONDS = 1.1;
 /**
  * Live recitation on Quran-Lab's streaming zipformer: audio in, phonemes out, and the
  * PhonemeReader turns them into the mushaf's words. Speaks the same contract as Tilawi: settled
- * words are sent once as a final item, the words being said as that item's partial.
+ * words are sent once as a final item, the words being said as that item's partial. Between two
+ * chunks a look at the audio so far keeps the partial up to the sound being said; only whole
+ * chunks settle, so what counts as read or as a mistake never rests on a look.
  */
 export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
   readonly name = "zipformer" as const;
@@ -35,6 +37,7 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
   private pendingText = "";
 
   private decodes = 0;
+  private peeks = 0;
   private units = 0;
   private audioSamples = 0;
   private workMs = 0;
@@ -107,6 +110,7 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
     const audioSeconds = this.audioSamples / SAMPLE_RATE_HZ;
     return {
       decodes: this.decodes,
+      peeks: this.peeks,
       phonemes: this.units,
       audioSeconds: Math.round(audioSeconds * 10) / 10,
       workMsPerAudioSecond: audioSeconds ? Math.round(this.workMs / audioSeconds) : 0,
@@ -140,6 +144,13 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
           const { settled, pending } = reader.read(units, stream.heardSeconds, ending ? "all" : "agreed");
           this.readMsMax = Math.max(this.readMsMax, performance.now() - readAt);
           this.emit(settled, pending);
+        }
+        // Audio already waiting makes this look out of date.
+        const ahead = ending || this.queue.length ? null : await stream.peek();
+        if (!this.isOpen()) return;
+        if (ahead) {
+          this.peeks += 1;
+          this.emit([], reader.peek(ahead));
         }
         this.workMs += performance.now() - startedAt;
         if (flushed || ending) this.events.onCommitAccepted?.("local_transcription_result");

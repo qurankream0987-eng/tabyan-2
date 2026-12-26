@@ -45,6 +45,11 @@ export interface NativeRecitationMatch<W extends CanonicalQuranWord = CanonicalQ
   revealedWords: Map<string, number>;
   /** `verseKey:position` of every word a final alignment confirmed; never raw ASR text. */
   confirmedWordKeys: ReadonlySet<string>;
+  /**
+   * The next word while it is still being said, and how much of it was said (0..1), from a
+   * partial that ends in its first letters. Display only.
+   */
+  saying: { word: W; part: number } | null;
   /** Display state per `verseKey:position`, from the shared recitation state engine. */
   wordFeedback: ReadonlyMap<string, NativeWordFeedback>;
   /** Engine states that changed in this event (for mistake/correction cues). */
@@ -134,6 +139,11 @@ function startsWord(heard: string, word: string) {
   if (part.length >= whole.length || !whole.startsWith(part)) return false;
   return part.replace(LEADING_PARTICLES, "").length >= 2;
 }
+/** How much of `word` was said when `heard` is its first letters; 0 when it is not. */
+function partSaid(heard: string, word: string) {
+  return heard && heard.length < word.length && word.startsWith(heard) ? heard.length / word.length : 0;
+}
+
 /** Words kept from what was said since the last word taken. */
 const MAX_SINCE_PROGRESS = 80;
 /** See RecitationEngineOptions.substitutionConfidence. */
@@ -188,6 +198,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
   private lastResult: NativeRecitationMatch<W> | null = null;
   /** Words a partial heard exactly as written, shown as read until the final judges them. */
   private readonly early = new Set<number>();
+  private saying: { index: number; part: number } | null = null;
 
   /**
    * What was heard since the last word taken: once the reader is stopped, whether he went on past
@@ -227,6 +238,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     this.engine.setStart(this.matcher.committedIndex());
     this.confirmedIndices.clear();
     this.early.clear();
+    this.saying = null;
     this.sinceProgress = [];
     this.taken = 0;
     this.readingIndex = this.matcher.committedIndex() - 1;
@@ -291,6 +303,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       readingWords: this.readingIndex + 1,
       revealedWords: this.matcher.revealedSnapshot(),
       confirmedWordKeys: this.confirmedKeys(),
+      saying: this.sayingWord(),
       wordFeedback: this.wordFeedback(),
       changedWordStates,
       stopped: hold !== null,
@@ -385,6 +398,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       indices.push(index);
     }
     this.early.clear();
+    this.saying = null;
     this.engine.peekIndices(indices);
     // The rest of the ayah shown: the reader goes on from the next ayah. Saying the shown
     // words anyway still works (they are a repeat behind the pointer).
@@ -401,6 +415,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       reading: this.matcher.wordAt(this.readingIndex) ?? null,
       readingWords: this.readingIndex + 1,
       revealedWords: this.matcher.revealedSnapshot(),
+      saying: null,
       wordFeedback: this.wordFeedback(),
       changedWordStates: [],
       changedIndices: [],
@@ -471,6 +486,10 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
    */
   private updateEarly(text: string, isFinal: boolean, committed: number, hold: number | null) {
     this.early.clear();
+    // A final takes the words before the one being said, which goes on.
+    if (isFinal && hold === null && this.saying && this.saying.index >= committed) return;
+    const before = this.saying;
+    this.saying = null;
     if (isFinal || hold !== null || this.earlyReveal === "off" || this.earlyReveal === "final") return;
     // "whole" takes a word the recognizer spells another way; the others need its letters as written.
     const squeeze = this.earlyReveal === "whole" ? spellingSkeleton : (word: string) => word.replace(/ا+/g, "ا");
@@ -480,10 +499,20 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       if (!word) break;
       const full = squeeze(word.normalizedText);
       const said = squeeze(heard[k]);
-      if (!said || (k < heard.length - 1 ? said !== full : !this.lastWordHeard(said, full))) break;
+      if (!said || (k < heard.length - 1 ? said !== full : !this.lastWordHeard(said, full))) {
+        const part = k === heard.length - 1 ? partSaid(heard[k], word.normalizedText) : 0;
+        // The recognizer revises its guess; the word on screen does not run backwards.
+        if (part) this.saying = { index: committed + k, part: before?.index === committed + k ? Math.max(before.part, part) : part };
+        break;
+      }
       this.early.add(committed + k);
     }
     if (this.early.size) this.readingIndex = Math.max(this.readingIndex, committed + this.early.size - 1);
+  }
+
+  private sayingWord() {
+    const word = this.saying && this.matcher.wordAt(this.saying.index);
+    return this.saying && word ? { word, part: this.saying.part } : null;
   }
 
   /** The last token of a partial is its whole word, and not one that may still be growing. */
@@ -561,6 +590,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       readingWords: this.readingIndex + 1,
       revealedWords: new Map(),
       confirmedWordKeys: this.confirmedKeys(),
+      saying: null,
       wordFeedback: this.wordFeedback(),
       changedWordStates: [],
       stopped: this.engine.strictHoldAt !== null,

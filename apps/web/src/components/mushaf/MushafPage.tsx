@@ -18,7 +18,7 @@ import { BASMALA_FONT_PAGE, BASMALA_GLYPHS, computePageLayout, LINE_COUNT, maxFo
 import { ensurePageFont, pageFontFamily } from "@/lib/mushaf/fonts";
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { buildPageLines, type MushafPageData, type LineWord } from "@/lib/mushaf/types";
-import { getWordPresentationStyle, type WordFeedbackState } from "@/lib/mushaf/word-presentation";
+import { getSayingStyle, getWordPresentationStyle, type WordFeedbackState } from "@/lib/mushaf/word-presentation";
 import { JUZ_LIST, SURAHS } from "@/lib/quran-data";
 import { vocalizedSurahTitle } from "@workspace/tabyan-domain/quran-surah-names";
 import type { HideMode } from "@/lib/recitation-types";
@@ -45,6 +45,8 @@ export interface RecitationPageProps {
   hideMode: HideMode;
   currentVerseKey: string | null;
   currentWord: { verseKey: string; position: number } | null;
+  /** الكلمة التي تُنطق الآن وما قيل منها (0..1)، للعرض فقط. */
+  sayingWord?: { verseKey: string; position: number; part: number } | null;
   revealedWords: Map<string, number>;
   /** حالات تغذية AI الراجعة ("verseKey:position") — لون/خط سفلي فقط. */
   wordStates?: Map<string, WordFeedbackState>;
@@ -273,6 +275,11 @@ function MushafPage({
                   const feedback = w.type === 0 && opacity > 0
                     ? recitation?.wordStates?.get(`${w.verseKey}:${w.position}`)
                     : undefined;
+                  const saying = recitation?.sayingWord;
+                  // لا تُكشف حروف كلمة إلا حيث يكشف الوضع نفسه الكلمات تباعاً.
+                  const isSaying = !!saying && !feedback && w.type === 0
+                    && saying.verseKey === w.verseKey && saying.position === w.position
+                    && (recitation.hideMode === "progressive_reveal" || recitation.hideMode === "visible_review");
 
                   return (
                     <Fragment key={i}>
@@ -282,7 +289,7 @@ function MushafPage({
                         data-verse={w.verseKey}
                         data-pos={w.position}
                         data-type={w.type}
-                        style={getWordPresentationStyle(opacity, isCurrentWord, isAudioAyah, feedback)}
+                        style={isSaying ? getSayingStyle(saying.part, opacity === 0) : getWordPresentationStyle(opacity, isCurrentWord, isAudioAyah, feedback)}
                       >
                         {w.code}
                       </span>

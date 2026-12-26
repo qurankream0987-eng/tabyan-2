@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getWordPresentationStyle } from "./word-presentation";
+import { getSayingStyle, getWordPresentationStyle } from "./word-presentation";
 
 describe("QCF word presentation", () => {
   it("uses maroon text only for the current AI word", () => {
@@ -80,5 +80,15 @@ describe("Tabyan AI word feedback presentation", () => {
   it("keeps a possible error visually softer than a confirmed error", () => {
     expect(getWordPresentationStyle(1, false, false, "POSSIBLE_ERROR")).not.toHaveProperty("color");
     expect(getWordPresentationStyle(1, false, false, "CONFIRMED_ERROR")!.color).toContain("--tby-feedback-error");
+  });
+});
+
+describe("the word being said", () => {
+  it("fills by how much was said, hides the rest in a hidden mode, and keeps the geometry", () => {
+    const hidden = getSayingStyle(0.4, true);
+    expect(hidden["--tby-said"]).toBe("40%");
+    expect(hidden.backgroundImage).toContain("transparent");
+    expect(getSayingStyle(0.4, false).backgroundImage).toContain("currentColor");
+    for (const property of ["padding", "margin", "transform", "display", "width"]) expect(hidden).not.toHaveProperty(property);
   });
 });

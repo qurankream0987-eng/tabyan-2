@@ -112,6 +112,22 @@ test("a word being said is shown only as far as it was said", () => {
   assert.ok("العالمين".startsWith(last) && last !== "العالمين", last);
 });
 
+test("a look ahead shows the next sounds and changes nothing", () => {
+  const { words, sounds } = ayah("67:1");
+  const units = say(sounds);
+  const plain = new PhonemeReader(quran);
+  const looking = new PhonemeReader(quran);
+  for (const reader of [plain, looking]) reader.expect(words);
+  let ahead = 0;
+  for (let at = 0; at < units.length; at += 4) {
+    const seen = looking.peek(units.slice(at, at + 6)).map((word) => word.text).join("");
+    const one = plain.read(units.slice(at, at + 4), units[at].at, "agreed");
+    assert.deepEqual(looking.read(units.slice(at, at + 4), units[at].at, "agreed"), one);
+    if (seen.length > one.pending.map((word) => word.text).join("").length) ahead += 1;
+  }
+  assert.ok(ahead > 3, String(ahead));
+});
+
 test("features do not depend on how the audio is cut", () => {
   const audio = Float32Array.from({ length: 16_000 }, (_, n) => 0.3 * Math.sin((2 * Math.PI * 440 * n) / 16_000));
   const whole = new StreamingFbank().push(audio);
@@ -139,6 +155,7 @@ test("the provider sends every word in one final and acknowledges the last commi
           seconds += audio.length / 16_000;
           return units.filter((unit) => unit.at > before && unit.at <= seconds);
         },
+        peek: async () => null,
       };
     },
   };

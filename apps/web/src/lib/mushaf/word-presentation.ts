@@ -15,6 +15,12 @@ export interface WordPresentationStyle {
   textDecorationColor?: string;
   textDecorationThickness?: string;
   textUnderlineOffset?: string;
+  backgroundImage?: string;
+  backgroundClip?: string;
+  WebkitBackgroundClip?: string;
+  WebkitTextFillColor?: string;
+  WebkitTextStrokeColor?: string;
+  "--tby-said"?: string;
 }
 
 /**
@@ -82,6 +88,25 @@ function prefersReducedMotion() {
   } catch {
     return false;
   }
+}
+
+/**
+ * الكلمة أثناء نطقها: يمتلئ رسمها من اليمين بقدر ما قيل منها، والباقي بلون الصفحة أو مخفي.
+ * رسم الكلمة في خط المصحف قطعة واحدة، فالحدّ تقريبي بنسبة الحروف. طلاء فقط، لا هندسة.
+ */
+export function getSayingStyle(part: number, hidden: boolean): WordPresentationStyle {
+  const rest = hidden ? "transparent" : "currentColor";
+  const paint = `linear-gradient(to left, ${CURRENT} calc(var(--tby-said) - 6%), ${rest} calc(var(--tby-said) + 6%))`;
+  return {
+    opacity: 1,
+    transition: prefersReducedMotion() ? "none" : "--tby-said 120ms linear",
+    backgroundImage: paint,
+    backgroundClip: "text",
+    WebkitBackgroundClip: "text",
+    WebkitTextFillColor: "transparent",
+    WebkitTextStrokeColor: "transparent",
+    "--tby-said": `${Math.round(part * 100)}%`,
+  };
 }
 
 export function getWordPresentationStyle(
