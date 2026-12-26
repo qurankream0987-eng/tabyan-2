@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import type { inferRouterOutputs } from "@trpc/server";
@@ -136,6 +136,8 @@ export default function NativeRecitationScreen() {
   const searchIndex = useQuery({ queryKey: ["quran-search-index"], queryFn: loadSearchIndex, enabled: anywhereMode, staleTime: Infinity, retry: 1 });
   const sessionIdRef = useRef<string | null>(null);
   const finishingRef = useRef(false);
+  /** The server may not know of the pause: its request failed, as it does when the network dropped. */
+  const pauseUnsavedRef = useRef(false);
   const controllerStartingRef = useRef(false);
   const startFlightRef = useRef(false);
   const cancelInFlightRef = useRef(new Map<string, Promise<void>>());
@@ -370,6 +372,7 @@ export default function NativeRecitationScreen() {
     setLocated(null);
     setHeard("");
     setCandidates([]);
+    pauseUnsavedRef.current = false;
     setPhase("preparing");
     let sessionId: string | null = null;
     // Anywhere: the search index loads while the session starts (usually already loaded).
@@ -487,23 +490,40 @@ export default function NativeRecitationScreen() {
       void cancelServerSession(sessionId).catch(() => undefined);
       return;
     }
+    // The controller reports its own state, here and in resumeSession: setting the phase after the
+    // request would hide a connection lost or a failure that came meanwhile.
     try {
       await pauseMutation.mutateAsync({ sessionId });
-      if (mountedRef.current) setPhase("paused");
+      pauseUnsavedRef.current = false;
     } catch {
+      pauseUnsavedRef.current = true;
       if (mountedRef.current) {
-        setPhase("paused");
         setErrorText("تعذر حفظ الإيقاف المؤقت. الميكروفون متوقف؛ أنهِ الجلسة أو أعد المحاولة.");
       }
     }
   }
+
+  const pauseSessionRef = useRef(pauseSession);
+  pauseSessionRef.current = pauseSession;
+  const capturing = phase === "listening" || phase === "reconnecting";
+  useEffect(() => {
+    if (!capturing) return;
+    // Only "background": iOS also reports "inactive" for Control Center, banners and system dialogs.
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "background") void pauseSessionRef.current();
+    });
+    return () => subscription.remove();
+  }, [capturing]);
 
   async function resumeSession() {
     const sessionId = sessionIdRef.current;
     const controller = controllerRef.current;
     if (!sessionId || !controller) return;
     try {
+      // The server resumes only a session it holds as paused.
+      if (pauseUnsavedRef.current) await pauseMutation.mutateAsync({ sessionId }).catch(() => undefined);
       await resumeMutation.mutateAsync({ sessionId });
+      pauseUnsavedRef.current = false;
       if (!controller.resume()) {
         if (mountedRef.current) {
           setPhase("error");
@@ -512,10 +532,7 @@ export default function NativeRecitationScreen() {
         void cancelServerSession(sessionId).catch(() => undefined);
         return;
       }
-      if (mountedRef.current) {
-        setPhase("listening");
-        setErrorText(null);
-      }
+      if (mountedRef.current) setErrorText(null);
     } catch {
       if (mountedRef.current) setErrorText("تعذر استئناف الجلسة. يمكنك إنهاؤها دون احتساب إكمال.");
     }

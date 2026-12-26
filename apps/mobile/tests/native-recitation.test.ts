@@ -671,7 +671,7 @@ test("pre-ready audio buffer is bounded and keeps the most recent audio", async 
   await rig.controller.dispose();
 });
 
-test("keepalive pings continue while paused, and a silent gateway reconnects then fails closed", async () => {
+test("keepalive pings continue while paused, and a silent gateway reconnects on resume then fails closed", async () => {
   const rig = makeRig(true, undefined, {
     keepaliveIntervalMs: 10,
     gatewaySilenceTimeoutMs: 45,
@@ -688,6 +688,10 @@ test("keepalive pings continue while paused, and a silent gateway reconnects the
   await new Promise<void>((resolve) => setTimeout(resolve, 30));
   assert.equal(rig.states.at(-1), "paused");
   await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  assert.equal(socket.readyState, 3, "the silent connection was given up");
+  assert.equal(rig.states.at(-1), "paused");
+  assert.equal(rig.sockets.length, 1);
+  rig.controller.resume();
   assert.equal(rig.states.at(-1), "reconnecting");
   assert.equal(rig.recorders[0]?.stopped, false);
   await new Promise<void>((resolve) => setTimeout(resolve, 80));
@@ -820,4 +824,118 @@ test("speech filter keeps the speech band and removes hiss above it and DC below
   assert.ok(level(1_000) > 0.95, "speech passes");
   assert.ok(level(10_000) < 0.15, "hiss that would alias at 16 kHz is removed");
   assert.ok(level(1_000, 0.5) < 1.1, "DC offset is removed");
+});
+
+const until = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function reopen(rig: ReturnType<typeof makeRig>, index: number) {
+  await until(20);
+  const socket = rig.sockets[index];
+  assert.ok(socket);
+  socket.open();
+  socket.receive({ t: "ready", audioSampleRateHz: 24_000 });
+  await until(1);
+  return socket;
+}
+
+test("a session paused while its connection is down reconnects only on resume, as the gateway refuses a paused one", async () => {
+  const rig = makeRig(true, undefined, { reconnectDelaysMs: [5] });
+  // Paused while a reconnect is waiting.
+  (await openSession(rig)).disconnect();
+  assert.equal(rig.controller.pause(), true);
+  assert.equal(rig.controller.pause(), true, "a second pause is no failure");
+  await until(20);
+  assert.equal(rig.sockets.length, 1);
+  assert.equal(rig.states.at(-1), "paused");
+  assert.equal(rig.controller.resume(), true);
+  assert.equal(rig.states.at(-1), "reconnecting", "not shown as recording before the connection is back");
+  const second = await reopen(rig, 1);
+  assert.equal(rig.states.at(-1), "recording");
+
+  // Dropped while already paused.
+  rig.controller.pause();
+  second.disconnect();
+  await until(20);
+  assert.equal(rig.sockets.length, 2);
+  assert.equal(rig.states.at(-1), "paused");
+  rig.controller.resume();
+  const third = await reopen(rig, 2);
+  assert.equal(rig.states.at(-1), "recording");
+
+  // Paused while the next connection is being opened.
+  third.disconnect();
+  await until(20);
+  assert.equal(rig.sockets.length, 4);
+  rig.controller.pause();
+  await until(20);
+  assert.equal(rig.sockets.length, 4);
+  assert.equal(rig.states.at(-1), "paused");
+  rig.controller.resume();
+  await reopen(rig, 4);
+  assert.equal(rig.states.at(-1), "recording");
+  assert.equal(rig.recorders.length, 1, "the microphone is the same throughout");
+
+  await rig.controller.dispose();
+  assert.equal(rig.controller.pause(), false);
+  assert.equal(rig.controller.resume(), false);
+});
+
+test("a partial left open by a dropped socket does not keep decoded speech for the next drop", async () => {
+  const rig = makeRig(true, undefined, { conditionAudio: false, reconnectDelaysMs: [1] });
+  const first = await openSession(rig);
+  first.receive({ t: "transcript", itemId: "old", text: "بسم", isFinal: false });
+  first.disconnect();
+  await until(10);
+  const second = rig.sockets[1];
+  second.open();
+  second.receive({ t: "ready", audioSampleRateHz: 24_000 });
+  await until(1);
+  rig.recorders[0].callback?.({ buffer: monoBuffer([0.5, 0.5]) });
+  second.receive({ t: "transcript", itemId: "new", text: "بسم", isFinal: true });
+  second.disconnect();
+  await until(10);
+  const third = rig.sockets[2];
+  third.open();
+  third.receive({ t: "ready", audioSampleRateHz: 24_000 });
+  await until(1);
+  assert.equal(third.sent.some((raw) => JSON.parse(raw).t === "audio"), false);
+  await rig.controller.dispose();
+});
+
+test("Tilawi is asked to settle once per pause of the reader, never mid-recitation or in silence", async () => {
+  const rig = makeRig(true, undefined, { conditionAudio: false });
+  const starting = rig.controller.start("user-session-token", "session-1");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const socket = rig.sockets[0];
+  socket.open();
+  socket.receive({ t: "ready", provider: "tilawi", audioSampleRateHz: 24_000 });
+  await starting;
+  const hear = (level: number, seconds: number) => {
+    for (let i = 0; i < Math.round(seconds * 10); i += 1) rig.recorders[0].callback?.({ buffer: monoBuffer(new Array(2_400).fill(level)) });
+  };
+  const commits = () => socket.sent.filter((raw) => JSON.parse(raw).t === "commit").length;
+  hear(0.1, 1);
+  await until(250);
+  assert.equal(commits(), 0);
+  hear(0.0003, 1);
+  await until(250);
+  assert.equal(commits(), 1);
+  hear(0.0003, 1);
+  await until(250);
+  assert.equal(commits(), 1);
+  await rig.controller.dispose();
+});
+
+test("words read twice in the Quran are kept when the connection drops between them", async () => {
+  const words = ["هيهات", "هيهات", "لما", "توعدون"].map((text, index) => ({
+    surah: 23, ayah: 36, verseKey: "23:36", position: index + 1, displayText: text, normalizedText: text,
+  }));
+  const split = new NativeQuranLiveMatcher(words);
+  split.feed("هيهات", "a", true);
+  assert.equal(split.feed("هيهات لما توعدون", "b", true).stopped, false);
+  // The same word decoded again after a reconnect is a repeat, and costs nothing.
+  const replayed = new NativeQuranLiveMatcher(words);
+  replayed.feed("هيهات هيهات", "a", true);
+  assert.equal(replayed.feed("هيهات لما توعدون", "b", true).stopped, false);
+  assert.equal(replayed.finish().confirmedMistakes, 0);
 });

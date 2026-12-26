@@ -233,3 +233,76 @@ test("a model that fails to load reports an error and closes", async () => {
   assert.equal(closeCode, 1011);
   assert.equal(provider.isOpen(), false);
 });
+
+/** Keeps every window it is given, to compare the audio decoded. */
+class RecordingModel extends TimelineModel {
+  windows: Float32Array[] = [];
+  override transcribe(audio: Float32Array, preferred?: readonly string[]) {
+    this.windows.push(audio.slice());
+    return super.transcribe(audio, preferred);
+  }
+}
+
+test("windows hold the newest audio unbroken, whatever sizes it arrives in", async () => {
+  const model = new RecordingModel([]);
+  const h = harness(model);
+  h.provider.connect();
+  await settle();
+  // A ramp loud enough to be passed without gain: every sample tells its own place.
+  const total = 16 * MODEL_SAMPLE_RATE_HZ;
+  const value = (i: number) => (i % 2 ? 1 : -1) * (4_000 + (i % 20_000));
+  let sent = 0;
+  for (let n = 0; sent < total; n++) {
+    const size = Math.min(total - sent, [1_600, 333, 4_801, 7][n % 4]);
+    const pcm = Buffer.alloc(size * 2);
+    for (let i = 0; i < size; i++) pcm.writeInt16LE(value(sent + i), i * 2);
+    sent += size;
+    const before = model.windows.length;
+    h.provider.appendAudioPcm16(pcm);
+    await settle();
+    if (model.windows.length === before) continue;
+    const window = model.windows[model.windows.length - 1];
+    const length = window.length - Math.round(0.3 * MODEL_SAMPLE_RATE_HZ); // the silent pad
+    assert.ok(length <= 12 * MODEL_SAMPLE_RATE_HZ);
+    for (let i = 0; i < length; i += 97) assert.equal(window[i], Math.fround(value(sent - length + i) / 32768));
+    assert.equal(window[length - 1], Math.fround(value(sent - 1) / 32768));
+  }
+  assert.ok(model.windows.length > 20);
+});
+
+test("a stray byte costs one sample, not the session or the alignment of later audio", async () => {
+  const model = new RecordingModel([]);
+  const h = harness(model);
+  h.provider.connect();
+  await settle();
+  const pcm = Buffer.alloc(8_001);
+  for (let i = 0; i < 4_000; i++) pcm.writeInt16LE(8_192, i * 2);
+  h.provider.appendAudioPcm16(pcm);
+  await settle();
+  h.provider.appendAudioPcm16(pcm.subarray(0, 8_000));
+  await settle();
+  assert.deepEqual(h.errors, []);
+  assert.ok(model.windows[1].subarray(0, 8_000).every((sample) => sample === 0.25));
+});
+
+test("a room noisy from the start is in time taken as silence, not decoded for good", async () => {
+  const model = new TimelineModel([]);
+  const h = harness(model);
+  h.provider.connect();
+  await settle();
+  await h.feed(1_500, false, 150);
+  const before = model.calls;
+  await h.feed(50, false, 150);
+  assert.equal(model.calls, before);
+});
+
+test("soft endings are still decoded after minutes of loud recitation without a pause", async () => {
+  const model = new TimelineModel([]);
+  const h = harness(model);
+  h.provider.connect();
+  await settle();
+  await h.feed(3_000, false, 6_000);
+  const before = model.calls;
+  await h.feed(5, false, 1_600);
+  assert.ok(model.calls > before);
+});
