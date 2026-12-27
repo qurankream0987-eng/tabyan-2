@@ -7,7 +7,7 @@ import type { CanonicalTranscriptEvent } from "../types";
 import { MEL_BINS, StreamingFbank } from "./fbank";
 import { PhonemeReader } from "./phonemeReader";
 import { QuranPhonemes, type PhonemeRow } from "./quranPhonemes";
-import type { HeardUnit, PhonemeRecognizer } from "./zipformerModel";
+import { PEEK_FRAMES, type HeardUnit, type PhonemeRecognizer } from "./zipformerModel";
 import { ZipformerStreamingProvider } from "./ZipformerStreamingProvider";
 
 const dir = import.meta.dirname;
@@ -275,8 +275,12 @@ test("PEEK_FRAMES is raised to 16 and decodeStats splits push, peek and second-l
         onClose: () => {},
       }, async () => model, 16_000, async () => second);
       provider.connect();
-      setImmediate(() => {
-        for (let i = 0; i < 40; i++) provider.appendAudioPcm16(Buffer.alloc(3200)); // 4s total, 100ms chunks
+      setImmediate(async () => {
+        // One at a time, as a microphone sends it: audio already waiting leaves no room for a peek.
+        for (let i = 0; i < 40; i++) {
+          provider.appendAudioPcm16(Buffer.alloc(3200)); // 4s total, 100ms chunks
+          await new Promise((done) => setImmediate(done));
+        }
         provider.commit(true, "end");
       });
     });
