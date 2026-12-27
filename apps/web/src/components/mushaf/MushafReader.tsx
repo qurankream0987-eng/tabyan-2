@@ -41,6 +41,7 @@ import {
   type RecitationStartRequest,
 } from "@/lib/mushaf/useRecitationSession";
 import { useLiveTranscription } from "@/lib/recitation-ai/useLiveTranscription";
+import { useScreenAwake } from "@/lib/recitation-ai/useScreenAwake";
 import {
   loadCanonicalWordsForPage,
   loadCanonicalWordsForRange,
@@ -303,6 +304,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   useEffect(() => {
     if (live.state === "failed") feedbackRef.current?.providerFailed();
   }, [live.state]);
+  useScreenAwake(live.state === "listening" && rec.phase === "active");
   const [aiRevealActive, setAiRevealActive] = useState(false);
   const [liveReveal, setLiveReveal] = useState<{
     revealedWords: Map<string, number>;
@@ -1526,6 +1528,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   });
   const liveQualityMessage = aiPhase !== "LISTENING"
     ? null
+    : live.microphoneLost
+      ? "توقف الميكروفون، وتجري إعادته — تأكد أنه غير مستخدم في تطبيق آخر"
     : live.audioQuality.issue
       ? AUDIO_QUALITY_MESSAGES[live.audioQuality.issue]
       : live.diagnostics.providerStalledDuringActiveSpeech

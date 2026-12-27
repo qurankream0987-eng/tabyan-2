@@ -23,6 +23,8 @@ import { AudioQualityMonitor, frameStats, type AudioQualitySnapshot } from "./au
 import { gatewayErrorFailure, type TransportFailure, type TransportState } from "./aiSessionPhase";
 import { PROCESSOR_SOURCE } from "./pcm-worklet-source";
 import { PcmRateConverter } from "./pcmRateConverter";
+import { CaptureStats } from "./captureStats";
+import { MicrophoneHealth } from "./microphoneHealth";
 import { runSessionAction, waitForCleanSocketClose } from "@/lib/mushaf/session-audio-lifecycle";
 import {
   MAX_AUDIO_FILE_BYTES,
@@ -339,7 +341,16 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
   const segmenterRef = useRef(new UtteranceSegmenter());
   const providerLatenciesRef = useRef(new RollingSamples());
   const firstSpeechPartialLatenciesRef = useRef(new RollingSamples());
-  /** Captured audio (PCM_SAMPLE_RATE) to the rate the server asked for in its ready message. */
+  /** The rate the sound is captured at: the device's own for the microphone. */
+  const captureRateRef = useRef(PCM_SAMPLE_RATE);
+  const targetRateRef = useRef(PCM_SAMPLE_RATE);
+  const captureStatsRef = useRef(new CaptureStats());
+  const healthRef = useRef(new MicrophoneHealth());
+  const lastFrameAtRef = useRef(0);
+  const recoveringRef = useRef(false);
+  const reopenFailuresRef = useRef(0);
+  const [microphoneLost, setMicrophoneLost] = useState(false);
+  /** Captured audio (captureRateRef) to the rate the server asked for in its ready message. */
   const rateConverterRef = useRef(new PcmRateConverter(PCM_SAMPLE_RATE, PCM_SAMPLE_RATE));
   /** Compact codec the gateway agreed to for this socket; without one, audio goes as base64 PCM. */
   const audioCodecRef = useRef<RecitationAudioCodec | null>(null);
@@ -444,7 +455,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
       traceAi("FIRST_AUDIO_CHUNK_SENT");
     }
     stats.bytesPerChunk = buffer.byteLength;
-    stats.chunkDurationMs = Number((buffer.byteLength / 2 / PCM_SAMPLE_RATE * 1_000).toFixed(2));
+    stats.chunkDurationMs = Number((buffer.byteLength / 2 / captureRateRef.current * 1_000).toFixed(2));
     lastAudioChunkAtRef.current = now;
     stats.audioChunkCount += 1;
     stats.audioBytesCount += buffer.byteLength;
@@ -480,6 +491,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     }
     stats.wsBufferedBytes = ws.bufferedAmount;
     stats.maxWsBufferedBytes = Math.max(stats.maxWsBufferedBytes, ws.bufferedAmount);
+    captureStatsRef.current.maxUnsentBytes = stats.maxWsBufferedBytes;
     stats.queueDepth = stats.wsBufferedBytes === 0
       ? 0
       : Math.ceil(stats.wsBufferedBytes / Math.max(1, payload.length));
@@ -650,11 +662,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     return () => window.clearInterval(timer);
   }, [snapshotDiagnostics, transportLive]);
 
-  const cleanupMedia = useCallback(() => {
-    if (keepaliveTimerRef.current !== null) window.clearInterval(keepaliveTimerRef.current);
-    keepaliveTimerRef.current = null;
-    providerReadyRef.current = false;
-    pendingAudioRef.current = [];
+  const releaseMicrophone = useCallback(() => {
     processorRef.current?.disconnect();
     processorRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -666,8 +674,24 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     return released;
   }, []);
 
+  const cleanupMedia = useCallback(() => {
+    if (keepaliveTimerRef.current !== null) window.clearInterval(keepaliveTimerRef.current);
+    keepaliveTimerRef.current = null;
+    providerReadyRef.current = false;
+    pendingAudioRef.current = [];
+    return releaseMicrophone();
+  }, [releaseMicrophone]);
+
+  /** Numbers about the microphone for the session log; the last ones sent are the ones kept. */
+  const sendCaptureStats = useCallback((ws: WebSocket | null) => {
+    const capture = captureStatsRef.current.summary();
+    if (!capture || !ws || ws.readyState !== WebSocket.OPEN) return;
+    try { ws.send(JSON.stringify({ t: "client_stats", capture })); } catch { /* onclose reports it. */ }
+  }, []);
+
   const close = useCallback(() => {
     fileInjectionGenerationRef.current += 1;
+    sendCaptureStats(wsRef.current);
     const released = cleanupMedia();
     flushResolverRef.current?.(false);
     flushResolverRef.current = null;
@@ -703,7 +727,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
       }
     } catch { /* Already detached from this session. */ }
     return released;
-  }, [cleanupMedia, logSocketLifecycle]);
+  }, [cleanupMedia, logSocketLifecycle, sendCaptureStats]);
 
   /** إلغاء صريح من الواجهة: يغلق كل شيء ويمسح أي فشل سابق. */
   const cancel = useCallback(() => {
@@ -722,73 +746,89 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     cleanupMedia();
   }, [cleanupMedia]);
 
+  /** Opens the microphone and starts handing its sound over. False when the session it was for has gone. */
+  const openMicrophone = useCallback(async (expectedWs: WebSocket): Promise<boolean> => {
+    const abandoned = () => wsRef.current !== expectedWs || (stateRef.current as TransportState) === "failed";
+    const stream = await navigator.mediaDevices.getUserMedia({
+      // The browser's call processing is tuned for conversation: it cuts drawn-out vowels and
+      // soft endings as if they were noise. The recognizer tells room noise apart itself, as
+      // it does for the app, and only needs a quiet reciter raised.
+      audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+    });
+    // Permission may return after cancel/retry or a failed start. Never attach
+    // the old microphone to a replacement session; stop the granted tracks.
+    if (abandoned()) {
+      stream.getTracks().forEach((track) => track.stop());
+      return false;
+    }
+    traceAi("MIC_PERMISSION_GRANTED", { audioTracks: stream.getAudioTracks().length });
+    streamRef.current = stream;
+    // The device's own rate: iPhones on iOS 15 lost a quarter of the sound when asked for another.
+    const context = new AudioContext();
+    contextRef.current = context;
+    const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: "application/javascript" }));
+    moduleUrlRef.current = url;
+    await context.audioWorklet.addModule(url);
+    if (abandoned()) {
+      stream.getTracks().forEach((track) => track.stop());
+      void context.close().catch(() => {});
+      URL.revokeObjectURL(url);
+      return false;
+    }
+    captureRateRef.current = context.sampleRate;
+    rateConverterRef.current = new PcmRateConverter(context.sampleRate, targetRateRef.current);
+    const track = stream.getAudioTracks()[0];
+    captureStatsRef.current.opened(context.sampleRate, track?.getSettings?.() ?? {}, track?.label ?? "");
+    const source = context.createMediaStreamSource(stream);
+    const processor = new AudioWorkletNode(context, "tabyan-pcm");
+    processorRef.current = processor;
+    const silent = context.createGain();
+    silent.gain.value = 0;
+    source.connect(processor).connect(silent).connect(context.destination);
+    lastFrameAtRef.current = performance.now();
+    processor.port.onmessage = (event: MessageEvent<ArrayBuffer | { t: "flushed" } | { t: "idle"; blocks: number }>) => {
+      if (wsRef.current !== expectedWs || processorRef.current !== processor) return;
+      if (!(event.data instanceof ArrayBuffer)) {
+        if (event.data.t === "flushed") flushResolverRef.current?.(true);
+        else captureStatsRef.current.idle(event.data.blocks);
+        return;
+      }
+      diagnosticRef.current.workletMessageCount += 1;
+      const samples = new Int16Array(event.data);
+      const frame = frameStats(samples);
+      const now = performance.now();
+      lastFrameAtRef.current = now;
+      if (!pausedRef.current) {
+        const quality = qualityRef.current.observeHalf(frame);
+        if (quality.reliable !== audioReliableRef.current || quality.issue !== qualityIssueRef.current) {
+          audioReliableRef.current = quality.reliable;
+          qualityIssueRef.current = quality.issue;
+          setAudioQuality(quality);
+        }
+      }
+      captureStatsRef.current.frame(samples.length, frame, qualityIssueRef.current, now);
+      observeAudioLevel(frame.rms, now);
+      if (pausedRef.current) return;
+      sendPcmChunk(event.data, frame.rms);
+    };
+    await context.resume();
+    if (wsRef.current !== expectedWs) return false;
+    if ((stateRef.current as TransportState) === "failed") {
+      cleanupMedia();
+      return false;
+    }
+    if (context.state !== "running") throw new Error("Audio capture context is not running");
+    return true;
+  }, [cleanupMedia, observeAudioLevel, sendPcmChunk]);
+
   const startCapture = useCallback(async (expectedWs: WebSocket): Promise<boolean> => {
     try {
       traceAi("MIC_PERMISSION_REQUESTED");
       stateRef.current = "requesting_mic";
       setState("requesting_mic");
-      const stream = await navigator.mediaDevices.getUserMedia({
-        // The browser's call processing is tuned for conversation: it cuts drawn-out vowels and
-        // soft endings as if they were noise. The recognizer tells room noise apart itself, as
-        // it does for the app, and only needs a quiet reciter raised.
-        audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
-      });
-      // Permission may return after cancel/retry or a failed start. Never attach
-      // the old microphone to a replacement session; stop the granted tracks.
-      if (wsRef.current !== expectedWs || (stateRef.current as TransportState) === "failed") {
-        stream.getTracks().forEach((track) => track.stop());
-        return false;
-      }
-      traceAi("MIC_PERMISSION_GRANTED", { audioTracks: stream.getAudioTracks().length });
-      streamRef.current = stream;
-      const context = new AudioContext({ sampleRate: PCM_SAMPLE_RATE });
-      contextRef.current = context;
-      const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: "application/javascript" }));
-      moduleUrlRef.current = url;
-      await context.audioWorklet.addModule(url);
-      if (wsRef.current !== expectedWs || (stateRef.current as TransportState) === "failed") {
-        stream.getTracks().forEach((track) => track.stop());
-        void context.close().catch(() => {});
-        URL.revokeObjectURL(url);
-        return false;
-      }
-      const source = context.createMediaStreamSource(stream);
-      const processor = new AudioWorkletNode(context, "tabyan-pcm24k");
-      processorRef.current = processor;
-      const silent = context.createGain();
-      silent.gain.value = 0;
-      source.connect(processor).connect(silent).connect(context.destination);
       diagnosticRef.current.audioSource = "microphone";
+      if (!await openMicrophone(expectedWs)) return false;
       markPipelineMilestone("micCaptureStartMs");
-      processor.port.onmessage = (event: MessageEvent<ArrayBuffer | { t: "flushed" }>) => {
-        if (wsRef.current !== expectedWs) return;
-        if (!(event.data instanceof ArrayBuffer)) {
-          if (event.data.t === "flushed") flushResolverRef.current?.(true);
-          return;
-        }
-        diagnosticRef.current.workletMessageCount += 1;
-        const samples = new Int16Array(event.data);
-        const frame = frameStats(samples);
-        const now = performance.now();
-        if (!pausedRef.current) {
-          const quality = qualityRef.current.observeHalf(frame);
-          if (quality.reliable !== audioReliableRef.current || quality.issue !== qualityIssueRef.current) {
-            audioReliableRef.current = quality.reliable;
-            qualityIssueRef.current = quality.issue;
-            setAudioQuality(quality);
-          }
-        }
-        observeAudioLevel(frame.rms, now);
-        if (pausedRef.current) return;
-        sendPcmChunk(event.data, frame.rms);
-      };
-      await context.resume();
-      if (wsRef.current !== expectedWs) return false;
-      if ((stateRef.current as TransportState) === "failed") {
-        cleanupMedia();
-        return false;
-      }
-      if (context.state !== "running") throw new Error("Audio capture context is not running");
       traceAi("AUDIO_CAPTURE_STARTED");
       // Capture runs while the provider connects; its audio is buffered until READY.
       if (stateRef.current === "requesting_mic") {
@@ -801,7 +841,73 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
       fail("تعذر الوصول إلى الميكروفون — امنح الإذن ثم أعد المحاولة", "mic");
       return false;
     }
-  }, [cleanupMedia, fail, markPipelineMilestone, observeAudioLevel, sendPcmChunk]);
+  }, [fail, markPipelineMilestone, openMicrophone]);
+
+  /** A locked screen, a call or another app stops a phone's microphone while the session stays open. */
+  const tendMicrophone = useCallback(async () => {
+    const ws = wsRef.current;
+    if (
+      !ws || recoveringRef.current || stateRef.current !== "listening"
+      || diagnosticRef.current.audioSource !== "microphone" || document.visibilityState !== "visible"
+    ) return;
+    const track = streamRef.current?.getAudioTracks()[0];
+    const action = healthRef.current.look({
+      now: performance.now(),
+      lastFrameAt: lastFrameAtRef.current,
+      context: contextRef.current?.state ?? "closed",
+      trackEnded: track?.readyState !== "live",
+      trackMuted: track?.muted ?? false,
+    });
+    if (action === "ok") {
+      reopenFailuresRef.current = 0;
+      setMicrophoneLost(false);
+      return;
+    }
+    if (action === "wait") {
+      if (track?.muted) setMicrophoneLost(true);
+      return;
+    }
+    recoveringRef.current = true;
+    setMicrophoneLost(true);
+    try {
+      if (action === "resume") {
+        captureStatsRef.current.interruptions += 1;
+        // Some browsers leave resume() pending; the next look opens the microphone again.
+        await Promise.race([
+          contextRef.current?.resume().catch(() => {}),
+          new Promise<void>((resolve) => { window.setTimeout(resolve, 1_000); }),
+        ]);
+        return;
+      }
+      void releaseMicrophone();
+      if (!await openMicrophone(ws)) return;
+      captureStatsRef.current.reopened += 1;
+      healthRef.current.reset();
+      qualityRef.current.reset();
+    } catch {
+      if (wsRef.current !== ws || stateRef.current !== "listening") return;
+      reopenFailuresRef.current += 1;
+      if (reopenFailuresRef.current >= 3) {
+        fail("انقطع الميكروفون ولم يعد — تأكد أنه غير مستخدم في تطبيق آخر ثم أعد المحاولة", "mic");
+      }
+    } finally {
+      recoveringRef.current = false;
+    }
+  }, [fail, openMicrophone, releaseMicrophone]);
+
+  useEffect(() => {
+    if (state !== "listening") return;
+    let looks = 0;
+    const timer = window.setInterval(() => {
+      void tendMicrophone();
+      looks += 1;
+      if (looks % 10 === 0) sendCaptureStats(wsRef.current);
+    }, 1_000);
+    return () => {
+      window.clearInterval(timer);
+      setMicrophoneLost(false);
+    };
+  }, [sendCaptureStats, state, tendMicrophone]);
 
   const start = useCallback(async (sessionId: string, source: AudioInputSource = "microphone") => {
     if (source === "microphone" && (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode)) {
@@ -839,7 +945,12 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     transportLatenciesRef.current.clear();
     backendProviderLatenciesRef.current.clear();
     lastProviderLatencyRef.current = null;
+    captureRateRef.current = PCM_SAMPLE_RATE;
+    targetRateRef.current = PCM_SAMPLE_RATE;
     rateConverterRef.current = new PcmRateConverter(PCM_SAMPLE_RATE, PCM_SAMPLE_RATE);
+    captureStatsRef.current = new CaptureStats();
+    healthRef.current.reset();
+    reopenFailuresRef.current = 0;
     diagnosticRef.current = {
       ...diagnosticRef.current,
       audioChunkCount: 0,
@@ -1027,7 +1138,9 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
             providerReadyReceived = true;
             clearStartTimeout();
             traceAi("ASR_PROVIDER_READY", { provider: message.provider ?? "unknown" });
-            rateConverterRef.current = new PcmRateConverter(PCM_SAMPLE_RATE, message.audioSampleRateHz ?? PCM_SAMPLE_RATE);
+            targetRateRef.current = message.audioSampleRateHz ?? PCM_SAMPLE_RATE;
+            // When the microphone is still opening, it makes its own once its rate is known.
+            rateConverterRef.current = new PcmRateConverter(captureRateRef.current, targetRateRef.current);
             audioCodecRef.current = isRecitationAudioCodec(message.audioCodec) ? message.audioCodec : null;
             adpcmRef.current = new AdpcmEncoder();
             diagnosticRef.current.providerConnected = true;
@@ -1405,7 +1518,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
   }, []);
 
   return {
-    state, failure, audioQuality, partial, finalTranscript, error, metrics, diagnostics, latestTranscriptEvent,
+    state, failure, audioQuality, microphoneLost, partial, finalTranscript, error, metrics, diagnostics, latestTranscriptEvent,
     start, stop, pause, resume, cancel, subscribe, subscribeQrcObservations,
     isAudioReliable, noteExpected, injectAudioFile, markPipelineMilestone,
   };

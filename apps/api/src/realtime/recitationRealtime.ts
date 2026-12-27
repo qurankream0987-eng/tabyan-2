@@ -1,4 +1,5 @@
 import { readClientLatency, type ClientLatency } from "./recitationClientLatency";
+import { readClientCapture, type ClientCapture } from "./recitationClientCapture";
 import type { Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { and, eq } from "drizzle-orm";
@@ -49,7 +50,7 @@ type ClientMessage =
   | { t: "commit"; final?: boolean; commitId?: string }
   | { t: "ping" }
   | { t: "expect"; words?: unknown }
-  | { t: "client_stats"; stats?: unknown }
+  | { t: "client_stats"; stats?: unknown; capture?: unknown }
   | { t: "close" };
 
 type AuthenticatedUser = { id: string };
@@ -186,6 +187,7 @@ export function attachRecitationRealtime(server: Server) {
     // Educational sessions keep the audio for the teacher to listen to.
     let recorder: RecitationAudioRecorder | null = null;
     let clientLatency: ClientLatency | null = null;
+    let clientCapture: ClientCapture | null = null;
     let lastActivityAt = Date.now();
     let lastPongAt = lastActivityAt;
     const connectedAt = lastActivityAt;
@@ -790,7 +792,8 @@ export function attachRecitationRealtime(server: Server) {
       }
 
       if (message.t === "client_stats") {
-        clientLatency = readClientLatency(message.stats);
+        clientLatency = readClientLatency(message.stats) ?? clientLatency;
+        clientCapture = readClientCapture(message.capture) ?? clientCapture;
         return;
       }
 
@@ -900,6 +903,7 @@ export function attachRecitationRealtime(server: Server) {
         droppedAudioChunkCount,
         decodeStats: provider?.stats?.() ?? null,
         clientLatency,
+        clientCapture,
       }, "recitation realtime client closed");
       closeAll("client_socket_closed");
     });

@@ -40,4 +40,25 @@ describe("PcmRateConverter", () => {
     const input = tone(440, 24_000, 0.1);
     expect(new PcmRateConverter(24_000, 24_000).convert(input)).toBe(input);
   });
+
+  // What phones really record at.
+  it.each([48_000, 44_100])("takes a phone's own %i Hz: length and pitch kept, nothing folded in", (rate) => {
+    const frame = Math.round(rate / 20);
+    const speech = stream(tone(1_000, rate, 1), frame, rate);
+    expect(Math.abs(speech.length - 16_000)).toBeLessThanOrEqual(24);
+    const expected = tone(1_000, 16_000, 1);
+    let worst = 0;
+    for (let i = 60; i < speech.length; i += 1) worst = Math.max(worst, Math.abs(speech[i] - expected[i]));
+    expect(worst).toBeLessThan(150);
+    const above = stream(tone(10_500, rate, 0.5), frame, rate).slice(60);
+    expect(Math.max(...above.map(Math.abs))).toBeLessThan(300);
+  });
+
+  it("neither gains nor loses time over ten minutes at 44.1 kHz", () => {
+    const converter = new PcmRateConverter(44_100, 16_000);
+    const frame = new Int16Array(2_205);
+    let samples = 0;
+    for (let i = 0; i < 12_000; i += 1) samples += converter.convert(frame).length;
+    expect(Math.abs(samples - 9_600_000)).toBeLessThanOrEqual(24);
+  }, 30_000);
 });

@@ -160,4 +160,22 @@ describe("real PCM worklet flush", () => {
     expect(messages).toHaveLength(3);
     expect(messages[2]).toEqual({ t: "flushed" });
   });
+
+  it.each([48_000, 44_100])("hands over every sample at the device's own %i Hz, in 50 ms frames, and reports silence blocks", (rate) => {
+    const messages: unknown[] = [];
+    let Constructor!: new () => { process(inputs: Float32Array[][]): boolean };
+    runInNewContext(PROCESSOR_SOURCE, {
+      sampleRate: rate,
+      AudioWorkletProcessor: class { port = { onmessage: null, postMessage: (value: unknown) => messages.push(value) }; },
+      registerProcessor: (_name: string, ctor: typeof Constructor) => { Constructor = ctor; },
+    });
+    const processor = new Constructor();
+    processor.process([[]]);
+    processor.process([[]]);
+    const blocks = Math.ceil((rate / 10) / 128);
+    for (let i = 0; i < blocks; i += 1) processor.process([[new Float32Array(128).fill(0.5)]]);
+    const frames = messages.filter((message) => !(message as { t?: string }).t) as ArrayBuffer[];
+    expect(frames.map((frame) => frame.byteLength / 2)).toEqual([rate / 20, rate / 20]);
+    expect(messages).toContainEqual({ t: "idle", blocks: 2 });
+  });
 });
