@@ -17,3 +17,8 @@ test("refuses missing, non-numeric and absurd values", () => {
     assert.equal(readClientCapture(bad), null);
   }
 });
+
+test("tells how the sound was taken, when the page says so", () => {
+  assert.equal(readClientCapture({ ...capture, scriptCapture: 1 })?.scriptCapture, 1);
+  assert.equal("scriptCapture" in readClientCapture({ ...capture, scriptCapture: "1" })!, false);
+});

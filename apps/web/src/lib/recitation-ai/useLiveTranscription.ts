@@ -21,7 +21,7 @@ import type { TranscriptEvent } from "./types";
 import { RollingSamples, UtteranceSegmenter } from "./latencyTelemetry";
 import { AudioQualityMonitor, frameStats, type AudioQualitySnapshot } from "./audioQuality";
 import { gatewayErrorFailure, type TransportFailure, type TransportState } from "./aiSessionPhase";
-import { PROCESSOR_SOURCE } from "./pcm-worklet-source";
+import { openTap, type MicrophoneTap } from "./microphoneTap";
 import { PcmRateConverter } from "./pcmRateConverter";
 import { CaptureStats } from "./captureStats";
 import { MicrophoneHealth } from "./microphoneHealth";
@@ -323,8 +323,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
   }, []);
   const streamRef = useRef<MediaStream | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
-  const processorRef = useRef<AudioWorkletNode | null>(null);
-  const moduleUrlRef = useRef<string | null>(null);
+  const tapRef = useRef<MicrophoneTap | null>(null);
   const startedAtRef = useRef(0);
   const firstAudioAtRef = useRef<number | null>(null);
   const firstPartialAtRef = useRef<number | null>(null);
@@ -663,14 +662,12 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
   }, [snapshotDiagnostics, transportLive]);
 
   const releaseMicrophone = useCallback(() => {
-    processorRef.current?.disconnect();
-    processorRef.current = null;
+    tapRef.current?.close();
+    tapRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     const released = contextRef.current?.close().then(() => true, () => false) ?? Promise.resolve(true);
     contextRef.current = null;
-    if (moduleUrlRef.current) URL.revokeObjectURL(moduleUrlRef.current);
-    moduleUrlRef.current = null;
     return released;
   }, []);
 
@@ -763,38 +760,31 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     }
     traceAi("MIC_PERMISSION_GRANTED", { audioTracks: stream.getAudioTracks().length });
     streamRef.current = stream;
-    // The device's own rate: iPhones on iOS 15 lost a quarter of the sound when asked for another.
+    // The device's own rate; the converter filters before it changes it.
     const context = new AudioContext();
     contextRef.current = context;
-    const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: "application/javascript" }));
-    moduleUrlRef.current = url;
-    await context.audioWorklet.addModule(url);
+    const tap = await openTap(context);
     if (abandoned()) {
       stream.getTracks().forEach((track) => track.stop());
+      tap.close();
       void context.close().catch(() => {});
-      URL.revokeObjectURL(url);
       return false;
     }
     captureRateRef.current = context.sampleRate;
     rateConverterRef.current = new PcmRateConverter(context.sampleRate, targetRateRef.current);
     const track = stream.getAudioTracks()[0];
-    captureStatsRef.current.opened(context.sampleRate, track?.getSettings?.() ?? {}, track?.label ?? "");
+    captureStatsRef.current.opened(context.sampleRate, track?.getSettings?.() ?? {}, track?.label ?? "", tap.kind);
     const source = context.createMediaStreamSource(stream);
-    const processor = new AudioWorkletNode(context, "tabyan-pcm");
-    processorRef.current = processor;
+    tapRef.current = tap;
     const silent = context.createGain();
     silent.gain.value = 0;
-    source.connect(processor).connect(silent).connect(context.destination);
+    source.connect(tap.node).connect(silent).connect(context.destination);
     lastFrameAtRef.current = performance.now();
-    processor.port.onmessage = (event: MessageEvent<ArrayBuffer | { t: "flushed" } | { t: "idle"; blocks: number }>) => {
-      if (wsRef.current !== expectedWs || processorRef.current !== processor) return;
-      if (!(event.data instanceof ArrayBuffer)) {
-        if (event.data.t === "flushed") flushResolverRef.current?.(true);
-        else captureStatsRef.current.idle(event.data.blocks);
-        return;
-      }
+    tap.onIdle = (blocks) => captureStatsRef.current.idle(blocks);
+    tap.onFrame = (pcm) => {
+      if (wsRef.current !== expectedWs || tapRef.current !== tap) return;
       diagnosticRef.current.workletMessageCount += 1;
-      const samples = new Int16Array(event.data);
+      const samples = new Int16Array(pcm);
       const frame = frameStats(samples);
       const now = performance.now();
       lastFrameAtRef.current = now;
@@ -809,7 +799,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
       captureStatsRef.current.frame(samples.length, frame, qualityIssueRef.current, now);
       observeAudioLevel(frame.rms, now);
       if (pausedRef.current) return;
-      sendPcmChunk(event.data, frame.rms);
+      sendPcmChunk(pcm, frame.rms);
     };
     await context.resume();
     if (wsRef.current !== expectedWs) return false;
@@ -910,7 +900,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
   }, [sendCaptureStats, state, tendMicrophone]);
 
   const start = useCallback(async (sessionId: string, source: AudioInputSource = "microphone") => {
-    if (source === "microphone" && (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode)) {
+    if (source === "microphone" && (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined")) {
       fail("هذا المتصفح لا يدعم التقاط الصوت المطلوب للتفريغ الحي", "unsupported");
       return false;
     }
@@ -1416,9 +1406,9 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     }
     stateRef.current = "stopping";
     setState("stopping");
-    if (processorRef.current) {
+    if (tapRef.current) {
       const flushed = new Promise<boolean>((resolve) => { flushResolverRef.current = resolve; });
-      processorRef.current.port.postMessage({ t: "flush" });
+      void tapRef.current.flush().then(() => flushResolverRef.current?.(true));
       let flushTimeout: ReturnType<typeof setTimeout> | undefined;
       const drained = await Promise.race([
         flushed,

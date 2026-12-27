@@ -26,6 +26,8 @@ export interface CaptureSummary {
   noiseSuppression: number;
   echoCancellation: number;
   headset: number;
+  /** 1 where the sound comes through a script processor, on iPhones whose worklet loses it. */
+  scriptCapture: number;
 }
 
 const flag = (value: unknown) => (typeof value === "boolean" ? Number(value) : -1);
@@ -39,6 +41,7 @@ export class CaptureStats {
   private contextHz = 0;
   private settings: MediaTrackSettings = {};
   private headset = -1;
+  private scriptCapture = 0;
   private runStart: number | null = null;
   private runMs = 0;
   private lastFrameAt = 0;
@@ -56,7 +59,8 @@ export class CaptureStats {
   reopened = 0;
   maxUnsentBytes = 0;
 
-  opened(contextHz: number, settings: MediaTrackSettings, label: string) {
+  opened(contextHz: number, settings: MediaTrackSettings, label: string, kind: "worklet" | "script" = "worklet") {
+    this.scriptCapture = Number(kind === "script");
     this.endRun();
     this.contextHz = contextHz;
     this.settings = settings;
@@ -127,6 +131,7 @@ export class CaptureStats {
       noiseSuppression: flag(this.settings.noiseSuppression),
       echoCancellation: flag(this.settings.echoCancellation),
       headset: this.headset,
+      scriptCapture: this.scriptCapture,
     };
   }
 }

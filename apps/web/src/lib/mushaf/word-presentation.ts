@@ -1,3 +1,5 @@
+import { glidesByItself, mixed } from "./older-browsers";
+
 /**
  * أسلوب كلمة QCF أثناء الإخفاء/التتبع.
  *
@@ -48,11 +50,11 @@ const FEEDBACK: Record<WordFeedbackState, Partial<WordPresentationStyle>> = {
   HEARD_PENDING: {
     textDecorationLine: "underline",
     textDecorationStyle: "dotted",
-    textDecorationColor: "color-mix(in srgb, var(--mushaf-current, #0a66c2) 55%, transparent)",
+    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-current, #0a66c2) 55%, transparent)", "rgba(10, 102, 194, 0.55)"),
     textDecorationThickness: "1px",
   },
   CORRECT: {
-    color: "color-mix(in srgb, var(--mushaf-ink, #231710) 78%, var(--mushaf-correct, #2f6b4a))",
+    color: mixed("color-mix(in srgb, var(--mushaf-ink, #231710) 78%, var(--mushaf-correct, #2f6b4a))", "rgb(10, 24, 16)"),
   },
   CONFIRMED_ERROR: {
     color: ERROR,
@@ -64,27 +66,27 @@ const FEEDBACK: Record<WordFeedbackState, Partial<WordPresentationStyle>> = {
   POSSIBLE_ERROR: {
     textDecorationLine: "underline",
     textDecorationStyle: "dotted",
-    textDecorationColor: "color-mix(in srgb, var(--mushaf-possible, #b7791f) 80%, transparent)",
+    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-possible, #b7791f) 80%, transparent)", "rgba(183, 121, 31, 0.8)"),
     textDecorationThickness: "2px",
   },
   CORRECTED: {
     color: "var(--mushaf-correct, #2f6b4a)",
     textDecorationLine: "underline",
     textDecorationStyle: "double",
-    textDecorationColor: "var(--mushaf-corrected, color-mix(in srgb, var(--maroon) 35%, transparent))",
+    textDecorationColor: mixed("var(--mushaf-corrected, color-mix(in srgb, var(--maroon) 35%, transparent))", "rgba(128, 0, 32, 0.38)"),
     textDecorationThickness: "1px",
   },
   PEEKED: {
     color: "var(--mushaf-peek, var(--gold))",
     textDecorationLine: "underline",
     textDecorationStyle: "dashed",
-    textDecorationColor: "color-mix(in srgb, var(--mushaf-peek, #8a6a1c) 60%, transparent)",
+    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-peek, #8a6a1c) 60%, transparent)", "rgba(138, 106, 28, 0.6)"),
     textDecorationThickness: "1px",
   },
   SKIPPED: {
     textDecorationLine: "underline",
     textDecorationStyle: "wavy",
-    textDecorationColor: "color-mix(in srgb, var(--mushaf-error, #9f1d2b) 40%, transparent)",
+    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-error, #9f1d2b) 40%, transparent)", "rgba(159, 29, 43, 0.4)"),
     textDecorationThickness: "1px",
   },
 };
@@ -104,6 +106,8 @@ const OVERHANG = "0.5em";
 const WASH = "0.12em";
 /** مدة انزلاق اللون إلى آخر حرف سُمع: تصل التحديثات كل 100–200ms، فتتصل الحركة ولا تتقطع. */
 const GLIDE_MS = 180;
+/** حيث لا يحرّك المتصفح اللون بنفسه (آيفون قبل 16.4) يحرّكه glideWord عبر المتغيرين المنتهيين بـ now. */
+export const GLIDES_BY_ITSELF = glidesByItself();
 /** تبقى الكلمة المكتملة بلون المتابعة هذه المدة حتى يبلغ اللون آخرها ثم يهدأ. */
 export const SAID_TRAIL_MS = 320;
 
@@ -115,21 +119,24 @@ export const SAID_TRAIL_MS = 320;
  * wrong: توقف القارئ أو أخطأ عند هذا الحرف؛ الأحمر على ما قاله، والخط تحت الكلمة كلها.
  * leaving: اكتملت الكلمة ومضى القارئ؛ يتم اللون إلى آخرها ويخفت التظليل.
  */
-export function getSayingStyle(part: number, hidden: boolean, wrong = false, leaving = false): WordPresentationStyle {
+export function getSayingStyle(part: number, hidden: boolean, wrong = false, leaving = false, byItself = GLIDES_BY_ITSELF): WordPresentationStyle {
   const reduced = prefersReducedMotion();
+  const stepped = !byItself && !reduced && !wrong;
+  const said = stepped ? "var(--tby-said-now, 0)" : "var(--tby-said)";
+  const wash = stepped ? "var(--tby-wash-now, 1)" : "var(--tby-wash)";
   const color = wrong ? ERROR : CURRENT;
   const rest = hidden ? "transparent" : "var(--mushaf-ink, #000)";
-  const edge = `${OVERHANG} + (100% - 2 * ${OVERHANG}) * var(--tby-said)`;
+  const edge = `${OVERHANG} + (100% - 2 * ${OVERHANG}) * ${said}`;
   const paint = `linear-gradient(to left, ${color} calc(${edge} - 0.04em), ${rest} calc(${edge} + 0.04em))`;
-  const tint = `rgb(${wrong ? "159 29 43" : "10 102 194"} / calc(var(--tby-wash) * 0.11))`;
-  const washEdge = `(2 * ${WASH} + (100% - 2 * ${WASH}) * var(--tby-said))`;
+  const tint = `rgb(${wrong ? "159 29 43" : "10 102 194"} / calc(${wash} * 0.11))`;
+  const washEdge = `(2 * ${WASH} + (100% - 2 * ${WASH}) * ${said})`;
   return {
     ...(wrong ? { ...FEEDBACK.CONFIRMED_ERROR, textUnderlineOffset: "0.35em" } : {}),
     // يظهر لون الكلمة نفسه متى زال الطلاء، فيهدأ منه إلى لون ما تُلي بلا قفزة.
     color,
     opacity: 1,
-    transition: reduced ? "none" : `--tby-said ${GLIDE_MS}ms ease-out, --tby-wash ${SAID_TRAIL_MS}ms ease-in`,
-    animation: reduced || wrong ? "none" : `tby-say ${GLIDE_MS}ms ease-out`,
+    transition: reduced || !byItself ? "none" : `--tby-said ${GLIDE_MS}ms ease-out, --tby-wash ${SAID_TRAIL_MS}ms ease-in`,
+    animation: reduced || wrong || !byItself ? "none" : `tby-say ${GLIDE_MS}ms ease-out`,
     backgroundImage: `${paint}, linear-gradient(to left, transparent, ${tint} 0.2em, ${tint} calc(${washEdge} - 0.3em), transparent calc(${washEdge}))`,
     backgroundSize: `100% 100%, calc(100% - 2 * ${OVERHANG} + 2 * ${WASH}) 1.35em`,
     backgroundPosition: "center",

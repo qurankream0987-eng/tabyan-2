@@ -2,6 +2,8 @@ import path from 'path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
+import designTokens from '../../packages/design-tokens/tokens.json';
+import { colorMixFallback } from './vite-color-mix-fallback';
 
 const rawPort = process.env.PORT;
 
@@ -17,6 +19,9 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
+const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+const brandColors = Object.fromEntries(Object.entries(designTokens.brand).map(([name, value]) => [`--${kebab(name)}`, value]));
+
 const basePath = process.env.BASE_PATH;
 
 if (!basePath) {
@@ -31,6 +36,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  css: { postcss: { plugins: [colorMixFallback(brandColors)] } },
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, 'src'),

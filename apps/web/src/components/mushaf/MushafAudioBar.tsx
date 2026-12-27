@@ -3,6 +3,7 @@
  * يظهر فوق الشريط السفلي مباشرةً عند تفعيل الصوت.
  * يعمل بشكل مستقل عن جلسة التسميع. يتضمن اختيار القارئ (يُحفظ محلياً).
  */
+import { mixed } from "@/lib/mushaf/older-browsers";
 import Icon from "@/components/app/Icon";
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { RECITERS, type ReciterId } from "@/lib/mushaf/useAudioPlayer";
@@ -48,7 +49,7 @@ export default function MushafAudioBar({
       {error && (
         <div
           className="flex items-center gap-2 px-3 py-1.5 text-xs font-readex border-b border-[var(--mushaf-chrome-border)]"
-          style={{ color: "var(--mushaf-error)", background: "color-mix(in srgb, var(--mushaf-error) 9%, transparent)" }}
+          style={{ color: "var(--mushaf-error)", background: mixed("color-mix(in srgb, var(--mushaf-error) 9%, transparent)", "rgba(159, 29, 43, 0.09)") }}
           role="alert"
         >
           <span className="flex-1">{error}</span>

@@ -19,7 +19,7 @@ const RANGES = {
   echoCancellation: [-1, 1],
   headset: [-1, 1],
 } as const;
-export type ClientCapture = Record<keyof typeof RANGES, number>;
+export type ClientCapture = Record<keyof typeof RANGES, number> & { scriptCapture?: number };
 
 /** The browser's microphone numbers for the session log: these, bounded, and nothing else it sent. */
 export function readClientCapture(value: unknown): ClientCapture | null {
@@ -29,7 +29,9 @@ export function readClientCapture(value: unknown): ClientCapture | null {
   for (const [field, [least, most]] of Object.entries(RANGES)) {
     const number = source[field];
     if (typeof number !== "number" || !(number >= least && number <= most)) return null;
-    result[field as keyof ClientCapture] = Math.round(number);
+    result[field as keyof typeof RANGES] = Math.round(number);
   }
+  // Pages opened before this was added do not send it.
+  if (source.scriptCapture === 0 || source.scriptCapture === 1) result.scriptCapture = source.scriptCapture;
   return result;
 }

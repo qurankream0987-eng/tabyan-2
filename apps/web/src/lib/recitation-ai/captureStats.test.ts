@@ -33,8 +33,9 @@ describe("CaptureStats", () => {
     expect(microphoneKind("AirPods Pro of someone")).toBe("headset");
     expect(microphoneKind("iPhone Microphone")).toBe("other");
     const stats = new CaptureStats();
-    stats.opened(48_000, {}, "AirPods of Someone");
+    stats.opened(48_000, {}, "AirPods of Someone", "script");
     stats.frame(2_400, speech, null, 0);
+    expect(stats.summary()!.scriptCapture).toBe(1);
     expect(Object.values(stats.summary()!).every((value) => typeof value === "number")).toBe(true);
   });
 

@@ -3,6 +3,7 @@
  * كل مفتاح switch حقيقي (role="switch") ويُحفظ تفضيله محلياً حيث يلزم.
  * الإلغاء دون حفظ يحتاج تأكيداً صريحاً داخل الورقة (بلا window.confirm).
  */
+import { mixed } from "@/lib/mushaf/older-browsers";
 import { useState, type ReactNode } from "react";
 import Icon from "@/components/app/Icon";
 import ReaderSheet from "./ReaderSheet";
@@ -47,7 +48,7 @@ export function SwitchRow({ label, description, checked, onChange, badge, disabl
       <span
         aria-hidden
         className="relative w-11 h-6 rounded-full shrink-0 transition-colors"
-        style={{ background: checked ? "var(--mushaf-primary)" : "color-mix(in srgb, var(--mushaf-chrome-fg) 16%, transparent)" }}
+        style={{ background: checked ? "var(--mushaf-primary)" : mixed("color-mix(in srgb, var(--mushaf-chrome-fg) 16%, transparent)", "rgba(54, 5, 18, 0.16)") }}
       >
         <span
           className="absolute top-1 w-4 h-4 rounded-full shadow transition-all"

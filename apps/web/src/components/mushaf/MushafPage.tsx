@@ -19,7 +19,8 @@ import { ensurePageFont, pageFontFamily } from "@/lib/mushaf/fonts";
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { buildPageLines, type MushafPageData, type LineWord } from "@/lib/mushaf/types";
 import { useSaidTrail } from "@/lib/mushaf/said-trail";
-import { getSayingStyle, getWordPresentationStyle, type WordFeedbackState } from "@/lib/mushaf/word-presentation";
+import { glideWord } from "@/lib/mushaf/older-browsers";
+import { getSayingStyle, getWordPresentationStyle, GLIDES_BY_ITSELF, type WordFeedbackState } from "@/lib/mushaf/word-presentation";
 import { JUZ_LIST, SURAHS } from "@/lib/quran-data";
 import { vocalizedSurahTitle } from "@workspace/tabyan-domain/quran-surah-names";
 import type { HideMode } from "@/lib/recitation-types";
@@ -297,6 +298,7 @@ function MushafPage({
                         data-verse={w.verseKey}
                         data-pos={w.position}
                         data-type={w.type}
+                        ref={!GLIDES_BY_ITSELF && (isSaying || isLeaving) ? glideWord : undefined}
                         style={isSaying ? getSayingStyle(saying.part, opacity === 0, saying.wrong)
                           : isLeaving ? getSayingStyle(1, recitation?.hideMode === "progressive_reveal", false, true)
                           : getWordPresentationStyle(opacity, isCurrentWord, isAudioAyah, feedback)}
