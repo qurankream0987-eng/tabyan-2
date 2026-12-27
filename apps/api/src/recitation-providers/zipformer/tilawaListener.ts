@@ -121,8 +121,16 @@ export class TilawaListener implements SecondListener {
 
 let shared: Promise<Tilawa> | null = null;
 
+export type SecondListenerMode = "tilawa" | "tilawa-v3";
+
+export function secondListenerMode(): SecondListenerMode | null {
+  const mode = process.env.TABYAN_AI_SECOND_LISTENER?.trim();
+  if (mode === "tilawa" || mode === "tilawa-v3") return mode;
+  return null;
+}
+
 export function secondListenerEnabled() {
-  return process.env.TABYAN_AI_SECOND_LISTENER === "tilawa";
+  return secondListenerMode() !== null;
 }
 
 /** Loaded once per process from TABYAN_TILAWA_MODEL_DIR; never downloads and never reports usage. */
