@@ -1131,6 +1131,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         void moveToPlace(place, matcherSessionIdRef.current);
         return;
       }
+      // سورة يُرجَّح أنه بدأها: تُجهَّز صفحتها وخطها قبل التأكد، فلا ينتظر الانتقال شبكة الهاتف.
+      const likely = placeFinderRef.current.likelyPage;
+      if (likely !== null) void preloadRecitationPage(likely).catch(() => {});
       if (placeFinderRef.current.undecided) {
         undecidedFinalsRef.current.push(event);
         return;
@@ -1342,6 +1345,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     live.isAudioReliable,
     live.markPipelineMilestone,
     moveToPlace,
+    preloadRecitationPage,
     onNavigate,
     page,
     publishLiveReveal,

@@ -161,6 +161,49 @@ describe("following a reader who reads another place than the open one", () => {
     expect(slip.state.judge.engine.strictHoldAt).not.toBeNull();
   });
 
+  it("knows a surah by its letters when its first words are heard badly, as from a phone", () => {
+    const heard: [string, string][] = [
+      ["108", "نادينا الكوثر فصل ربك وانحر ان شانئك هو الابتر"],
+      ["86", "السماء وطا رزقا وما ادرياكم الطارق النجم الثاقب ان كل نفس"],
+      ["106", "لله ريب الا فيهم رحلة الشتاء والصيف فليعبدوا رب هاذا البيت"],
+      ["98", "يكن الذين كفروا من اهل الكتاب والمشركين منفكين حتيا تاتيهم"],
+      ["54", "تسعة والقمر وما يروا اية يعرضوا ويقولوا سحر مستمر"],
+    ];
+    for (const [surah, words] of heard) {
+      for (const before of [surahWords(1), surahWords(1).filter((word) => word.ayah < 5)]) {
+        const { state, say } = reader(1);
+        say(text(before));
+        say(words.split(" "));
+        expect([surah, state.moves.length, state.moves[0]?.split(":")[0]]).toEqual([surah, 1, surah]);
+        expect(state.judge.engine.strictHoldAt).toBeNull();
+      }
+    }
+  });
+
+  it("does not take one surah for another that opens almost alike", () => {
+    const { state, say } = reader(1);
+    say(text(surahWords(1)));
+    say(["الم", "تلك", "ايات", "الكتاب", "الحكيم"]); // Yunus, its «الر» misheard as the «الم» of Luqman.
+    expect(state.moves).toEqual([]);
+    say(["اكان", "للناس", "عجبا", "ان", "اوحينا"]);
+    expect(state.moves.map((move) => move.split(":")[0])).toEqual(["10"]);
+  });
+
+  it("goes to another surah from the middle of one, after a few words", () => {
+    const { state, say } = reader(1);
+    say(text(surahWords(1).filter((word) => word.ayah < 4)));
+    say(["تبارك", "الذي", "بيده", "الملك"]);
+    expect(state.moves).toEqual(["67:1:1"]);
+  });
+
+  it("has the page of the surah being begun ready before moving", () => {
+    const finder = new RecitationPlaceFinder(index);
+    const at = { next: { verseKey: "2:1", position: 1 }, placed: 29, visiblePage: 1 };
+    expect(finder.likelyPage).toBeNull();
+    for (const word of ["قد", "سمع"]) expect(finder.hear(word, at)?.verseKey ?? "58:1").toBe("58:1");
+    expect(finder.likelyPage).toBe(542);
+  });
+
   it("still stops a followed reader who skips an ayah or slips into another surah", () => {
     const skipped = reader(562);
     const mulk = surahWords(67);

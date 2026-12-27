@@ -24,8 +24,89 @@ const NEAR_WORDS = 40;
 const OPENING_RUN = 2;
 /** And this many words are waited for before they are judged as the surah printed next. */
 const MAX_OPENING = 8;
+/** Or this many, while they are still words that open a surah. */
+const MAX_ALIKE = 14;
+const OPENING_SHARE = 0.5;
 /** Said between two surahs, before the words that tell which one comes. */
 const BETWEEN = new Set("امين صدق العظيم اعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم".split(" ").map(spellingSkeleton));
+
+/**
+ * A surah is also told by the letters of its opening, whatever words they were heard as: a letter
+ * heard right counts one, a letter wrong, missing or added takes this much away.
+ */
+const LETTER_ERROR = 1.5;
+/** Letters of each opening that are compared. */
+const OPENING_LETTERS = 70;
+/** Enough of one opening once a surah is over or a basmala was said, and how far ahead of any other. */
+const SURE_OPENING = 8;
+const SURE_LEAD = 3;
+/** In the middle of a surah it takes more, and the words must not fit what is read there. */
+const SURE_INSIDE = 10;
+const SURE_LEAD_INSIDE = 4;
+const WORDS_INSIDE = 3;
+/** Enough to fetch a surah's page early; wrong now and then, it only costs a small download. */
+const LIKELY_OPENING = 5;
+const LIKELY_INSIDE = 7;
+/** Words around the reader that his own reading is looked for in. */
+const READ_BEHIND = 30;
+const READ_AHEAD = 60;
+
+/**
+ * How well the end of what is heard fits a text, from the text's first letter on, or from any with
+ * `anywhere`. What was said before the fit costs nothing. Letters are taken as they come, so each
+ * word costs only its own letters: an old phone has 114 openings to compare.
+ */
+class LetterFit {
+  score = 0;
+  /** Letters heard before the best fit begins, and letters of the text it reaches. */
+  from = 0;
+  end = 0;
+  private heard = 0;
+  private readonly row: Float32Array;
+  private readonly begun: Int32Array;
+
+  constructor(private readonly text: string, private readonly anywhere = false) {
+    this.row = new Float32Array(text.length + 1);
+    this.begun = new Int32Array(text.length + 1);
+    this.restart();
+  }
+
+  restart() {
+    this.score = 0;
+    this.from = 0;
+    this.end = 0;
+    this.heard = 0;
+    this.begun.fill(0);
+    for (let j = 0; j < this.row.length; j += 1) this.row[j] = this.anywhere ? 0 : -j * LETTER_ERROR;
+  }
+
+  hear(letters: string) {
+    const { row, begun, text } = this;
+    for (let i = 0; i < letters.length; i += 1) {
+      const letter = letters.charCodeAt(i);
+      this.heard += 1;
+      let diagonal = row[0];
+      let diagonalBegun = begun[0];
+      begun[0] = this.heard;
+      for (let j = 1; j <= text.length; j += 1) {
+        let score = diagonal + (letter === text.charCodeAt(j - 1) ? 1 : -LETTER_ERROR);
+        let start = diagonalBegun;
+        diagonal = row[j];
+        diagonalBegun = begun[j];
+        if (row[j] - LETTER_ERROR > score) { score = row[j] - LETTER_ERROR; start = begun[j]; }
+        if (row[j - 1] - LETTER_ERROR > score) { score = row[j - 1] - LETTER_ERROR; start = begun[j - 1]; }
+        if (this.anywhere && score < 0) { score = 0; start = this.heard; }
+        row[j] = score;
+        begun[j] = start;
+      }
+    }
+    let best = 0;
+    for (let j = 1; j < row.length; j += 1) if (row[j] > row[best]) best = j;
+    this.score = row[best];
+    this.from = begun[best];
+    this.end = best;
+  }
+}
 
 export interface FollowedPlace {
   /** The next word expected; null when there is none. */
@@ -61,6 +142,12 @@ export class RecitationPlaceFinder {
   /** The surah before was read here, so words that do not open the next one may open another. */
   private afterSurah = false;
   private waiting = false;
+  private readonly openings: { surah: number; letters: string; fit: LetterFit }[] = [];
+  /** Letters heard since following began. */
+  private lettersHeard = 0;
+  /** A surah ended or a basmala was said, and the words since then. */
+  private boundary = false;
+  private wordsSince = 0;
 
   constructor(index: QuranSearchIndex) {
     index.rows.forEach(([verseKey, page], row) => {
@@ -77,15 +164,27 @@ export class RecitationPlaceFinder {
         else this.places.set(text, [at]);
       });
     });
+    for (const surah of this.surahStart.keys()) {
+      const letters = this.lettersFrom(this.openingAt(surah), OPENING_LETTERS);
+      this.openings.push({ surah, letters, fit: new LetterFit(letters) });
+    }
   }
 
   private get basmalaInside() {
     return this.indexByKey.get("27:30:5");
   }
 
+  private restartLetters() {
+    this.wordsSince = 0;
+    this.lettersHeard = 0;
+    for (const { fit } of this.openings) fit.restart();
+  }
+
   /** Following starts again at another place (or a new session). */
   reset() {
     this.heard = [];
+    this.restartLetters();
+    this.boundary = false;
     this.followed = false;
     this.opening = null;
     this.waiting = false;
@@ -94,6 +193,14 @@ export class RecitationPlaceFinder {
   /** The words since the last surah are not of the one printed next: which surah they open is not sure yet, so they are not judged. */
   get undecided() {
     return this.waiting;
+  }
+
+  /** The page of a surah that is probably being begun, to have it ready before that is sure; null when none is. */
+  get likelyPage(): number | null {
+    if (!this.lettersHeard) return null;
+    const best = this.openings.reduce((a, b) => (b.fit.score > a.fit.score ? b : a));
+    const enough = this.boundary && this.wordsSince <= MAX_ALIKE ? LIKELY_OPENING : LIKELY_INSIDE;
+    return best.fit.score >= enough ? this.words[this.openingAt(best.surah)].page : null;
   }
 
   /** Takes a final transcript; returns a place only when following has to move there. */
@@ -109,8 +216,18 @@ export class RecitationPlaceFinder {
       if (this.heard.length > MAX_HEARD) this.heard.shift();
       if (found) found.heard.push(token);
       else {
+        const inside = this.opening === null;
         this.noteOpening(token, next, atEnd, placed);
-        found = this.openingPlace() ?? this.locate(place);
+        // The surah just finished may be nothing but its opening: only what follows it counts.
+        if (inside && this.opening) {
+          this.restartLetters();
+          this.boundary = true;
+        }
+        this.wordsSince += 1;
+        const letters = spellingSkeleton(token);
+        this.lettersHeard += letters.length;
+        for (const { fit } of this.openings) fit.hear(letters);
+        found = this.openingByLetters(next, atEnd, placed) ?? this.openingPlace() ?? this.locate(place);
         if (next !== undefined && !atEnd && spellingSkeleton(token) === this.words[next].text) {
           placed += 1;
           if (next + 1 < this.words.length) next += 1;
@@ -145,6 +262,65 @@ export class RecitationPlaceFinder {
     return this.surahStart.get(surah)! + (surah === 1 ? BASMALA_WORDS : 0);
   }
 
+  private lettersFrom(at: number, most: number) {
+    let letters = "";
+    for (let i = at; i < this.words.length && letters.length < most; i += 1) letters += this.words[i].text;
+    return letters.slice(0, most);
+  }
+
+  /** The surah whose opening letters were just said, however the words were heard, when it is not the one being read. */
+  private openingByLetters(next: number | undefined, atEnd: boolean, placed: number): RecitationPlace | null {
+    const inside = !this.boundary || this.wordsSince > MAX_ALIKE;
+    // Before the reader is placed anywhere, the general search looks at the whole Quran.
+    if (inside && placed < PLACED_WORDS && !this.followed) return null;
+    const heard = this.heard.map(spellingSkeleton);
+    let best: { surah: number; score: number; from: number; end: number } | null = null;
+    let second = 0;
+    // The surah being read, or printed next, is compared below, by the same letters.
+    const reading = next !== undefined && !atEnd ? this.words[next].surah : null;
+    for (const { surah, fit } of this.openings) {
+      if (surah === reading) continue;
+      const { score, from, end } = fit;
+      if (!best || score > best.score) { second = Math.max(second, best?.score ?? 0); best = { surah, score, from, end }; }
+      else second = Math.max(second, score);
+    }
+    if (!best || best.score < (inside ? SURE_INSIDE : SURE_OPENING)) return null;
+    if (best.score - second < (inside ? SURE_LEAD_INSIDE : SURE_LEAD)) return null;
+    if (next !== undefined) {
+      if (inside && this.words[next].surah === best.surah) return null;
+      const around = this.words.slice(Math.max(0, next - READ_BEHIND), next + READ_AHEAD).map((word) => word.text).join("");
+      const read = new LetterFit(around, true);
+      // The same letters only: what he read before them fits his place, and says nothing here.
+      const letters = heard.join("");
+      read.hear(letters.slice(Math.max(0, letters.length - (this.lettersHeard - best.from))));
+      if (best.score - read.score < (inside ? SURE_LEAD_INSIDE : SURE_LEAD)) return null;
+    }
+    let word = heard.length;
+    let letters = this.lettersHeard;
+    while (word > 0 && letters > best.from) { word -= 1; letters -= heard[word].length; }
+    if (inside && heard.length - word < WORDS_INSIDE) return null;
+    // He is told by words heard badly too. Those are not held against him: he is judged from the
+    // words heard as they are written, or from the next one, and what came before stays unmarked.
+    const first = this.openingAt(best.surah);
+    let at = first;
+    for (let reached = 0; reached + this.words[at].text.length / 2 <= best.end; at += 1) reached += this.words[at].text.length;
+    let kept = 0;
+    while (at - kept > first && word + kept < heard.length && heard[heard.length - 1 - kept] === this.words[at - 1 - kept].text) kept += 1;
+    const start = this.words[at - kept];
+    return { verseKey: start.verseKey, position: start.position, page: start.page, heard: kept ? this.heard.slice(-kept) : [] };
+  }
+
+  /** One letter tells «الر تلك» from «الم تلك», and one letter is easily misheard: the words after them decide. */
+  private nearlyAnother(surah: number) {
+    const own = this.openings.find((opening) => opening.surah === surah)!.fit.score;
+    return this.openings.some((opening) => opening.surah !== surah && opening.fit.score > own - SURE_LEAD);
+  }
+
+  /** Most of what was said since the last surah is the opening of some surah, not known yet which. */
+  private get opensSomeSurah() {
+    return Math.max(...this.openings.map(({ fit }) => fit.score)) >= this.lettersHeard * OPENING_SHARE;
+  }
+
   /** The surah whose first words were just said, when it is not the one expected. */
   private openingPlace(): RecitationPlace | null {
     const said = this.opening;
@@ -164,7 +340,7 @@ export class RecitationPlaceFinder {
       const first = said.findIndex((word) => !BETWEEN.has(word));
       const begun = this.expected !== null && first >= 0 && said[first] === this.words[this.openingAt(this.expected)].text;
       // An ayah from inside another surah needs more words; the general search finds it.
-      if (this.afterSurah && !begun && said.length - Math.max(0, first) < MAX_OPENING) {
+      if (this.afterSurah && !begun && said.length - Math.max(0, first) < (this.opensSomeSurah ? MAX_ALIKE : MAX_OPENING)) {
         this.followed = false;
         this.waiting = true;
       } else this.opening = null;
@@ -174,11 +350,11 @@ export class RecitationPlaceFinder {
       if (fits.length === 1 && longest >= OPENING_RUN) this.opening = null;
       return null;
     }
-    if (fits.length === 1 && longest >= OPENING_RUN) {
+    if (fits.length === 1 && longest >= OPENING_RUN && !this.nearlyAnother(fits[0])) {
       const first = this.words[this.openingAt(fits[0])];
       return { verseKey: first.verseKey, position: first.position, page: first.page, heard: this.heard.slice(-longest) };
     }
-    this.waiting = longest < MAX_OPENING;
+    this.waiting = longest < MAX_ALIKE;
     if (!this.waiting) this.opening = null;
     return null;
   }
@@ -212,6 +388,7 @@ export class RecitationPlaceFinder {
     // surahs whose first ayah goes on alike.
     const margin = start === this.surahStart.get(first.surah) ? 1 : RUN_MARGIN;
     if (best - second < margin) return null;
+    if (margin === 1 && this.nearlyAnother(first.surah)) return null;
     if (next !== undefined) {
       const current = this.words[next];
       const sameSurah = first.surah === current.surah;
