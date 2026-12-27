@@ -223,3 +223,86 @@ test("the provider sends every word in one final and acknowledges the last commi
   assert.equal(finals.map((event) => event.text).join(" "), words.join(" "));
   assert.equal(new Set(finals.map((event) => event.itemId)).size, finals.length);
 });
+
+test("PEEK_FRAMES is raised to 16 and decodeStats splits push, peek and second-listener wait", async () => {
+  assert.equal(PEEK_FRAMES, 16);
+  const { words, sounds } = ayah("112:1");
+  const units = say(sounds);
+  const runWithPeek = async (peekEveryFrames: number, wrongWord: boolean) => {
+    const usedSounds = [...sounds];
+    if (wrongWord) usedSounds[1] = "لكِتَاابُ";
+    const activeUnits = say(usedSounds);
+    let caughtUpCalls = 0;
+    const model: PhonemeRecognizer = {
+      quran,
+      createStream() {
+        let seconds = 0;
+        let frames = 0;
+        let peeked = 0;
+        return {
+          get heardSeconds() { return seconds; },
+          async push(audio) {
+            const before = seconds;
+            seconds += audio.length / 16_000;
+            frames += audio.length / 160;
+            return activeUnits.filter((unit) => unit.at > before && unit.at <= seconds);
+          },
+          async peek() {
+            if (frames < peeked + peekEveryFrames) return null;
+            peeked = frames;
+            return activeUnits.filter((unit) => unit.at <= seconds);
+          },
+        };
+      },
+    };
+    const second = {
+      push: () => {},
+      caughtUp: async () => { caughtUpCalls += 1; },
+      follow: () => {},
+      follows: () => true,
+      suspects: () => wrongWord,
+      close: () => {},
+    };
+    const finals: CanonicalTranscriptEvent[] = [];
+    let provider!: ZipformerStreamingProvider;
+    const finalized = new Promise<string | undefined>((resolve, reject) => {
+      provider = new ZipformerStreamingProvider({
+        onReady: () => {},
+        onTranscript: (event) => { if (event.isFinal) finals.push(event); },
+        onProviderEvent: () => {},
+        onFinalized: resolve,
+        onError: (message) => reject(new Error(message)),
+        onClose: () => {},
+      }, async () => model, 16_000, async () => second);
+      provider.connect();
+      setImmediate(() => {
+        for (let i = 0; i < 40; i++) provider.appendAudioPcm16(Buffer.alloc(3200)); // 4s total, 100ms chunks
+        provider.commit(true, "end");
+      });
+    });
+    await finalized;
+    return {
+      text: finals.map((e) => e.text).join(" "),
+      stats: provider.stats(),
+      caughtUpCalls,
+    };
+  };
+
+  // Correct recitation: caughtUp() must NEVER be called, and peek=16 matches peek=5 text exactly.
+  const ok5 = await runWithPeek(5, false);
+  const ok16 = await runWithPeek(16, false);
+  assert.equal(ok16.text, words.join(" "));
+  assert.equal(ok16.text, ok5.text);
+  assert.equal(ok16.caughtUpCalls, 0);
+  assert.ok(ok16.stats.peeks < ok5.stats.peeks);
+  assert.equal(typeof ok16.stats.zipformerPushMsPerSec, "number");
+  assert.equal(typeof ok16.stats.zipformerPeekMsPerSec, "number");
+  assert.equal(ok16.stats.secondListenerWaitMsPerSec, 0);
+
+  // Wrong word: caughtUp() IS called, and settled error detection matches peek=5 exactly.
+  const err5 = await runWithPeek(5, true);
+  const err16 = await runWithPeek(16, true);
+  assert.equal(err16.text, err5.text);
+  assert.ok(err16.caughtUpCalls > 0);
+  assert.equal(typeof err16.stats.secondListenerWaitMsPerSec, "number");
+});

@@ -45,6 +45,9 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
   private units = 0;
   private audioSamples = 0;
   private workMs = 0;
+  private zipformerPushMs = 0;
+  private zipformerPeekMs = 0;
+  private secondListenerWaitMs = 0;
   private readMsMax = 0;
   private doubts = 0;
   private pushedSamples = 0;
@@ -125,12 +128,16 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
 
   stats() {
     const audioSeconds = this.audioSamples / SAMPLE_RATE_HZ;
+    const perSec = (ms: number) => (audioSeconds ? Math.round(ms / audioSeconds) : 0);
     return {
       decodes: this.decodes,
       peeks: this.peeks,
       phonemes: this.units,
       audioSeconds: Math.round(audioSeconds * 10) / 10,
-      workMsPerAudioSecond: audioSeconds ? Math.round(this.workMs / audioSeconds) : 0,
+      workMsPerAudioSecond: perSec(this.workMs),
+      zipformerPushMsPerSec: perSec(this.zipformerPushMs),
+      zipformerPeekMsPerSec: perSec(this.zipformerPeekMs),
+      secondListenerWaitMsPerSec: perSec(this.secondListenerWaitMs),
       readMsMax: Math.round(this.readMsMax),
       ...(this.second ? { doubts: this.doubts } : {}),
     };
@@ -150,11 +157,13 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
         const startedAt = performance.now();
         const heardBefore = stream.heardSeconds;
         const units = [];
+        const pushAt = performance.now();
         for (const samples of waiting) {
           this.second?.push(samples);
           this.pushedSamples += samples.length;
           units.push(...await stream.push(samples));
         }
+        this.zipformerPushMs += performance.now() - pushAt;
         if (!this.isOpen()) return;
         const ending = this.finalCommit !== null && !this.queue.length;
         if (stream.heardSeconds > heardBefore || ending) {
@@ -169,11 +178,13 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
         } else if (this.agreement?.undecided) await this.agree([], null, false);
         if (!this.isOpen()) return;
         // Audio already waiting makes this look out of date.
+        const peekAt = performance.now();
         const ahead = ending || this.queue.length ? null : await stream.peek();
         if (!this.isOpen()) return;
         if (ahead) {
           this.peeks += 1;
           this.emit([], reader.peek(ahead));
+          this.zipformerPeekMs += performance.now() - peekAt;
         }
         this.workMs += performance.now() - startedAt;
         if (flushed || ending) this.events.onCommitAccepted?.("local_transcription_result");
@@ -198,7 +209,11 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
     if (!agreement || !second) { this.emit(settled, pending ?? []); return; }
     const now = this.pushedSamples / SAMPLE_RATE_HZ;
     agreement.add(settled, now);
-    if (agreement.undecided) await second.caughtUp();
+    if (agreement.undecided) {
+      const waitAt = performance.now();
+      await second.caughtUp();
+      this.secondListenerWaitMs += performance.now() - waitAt;
+    }
     if (!this.isOpen()) return;
     const agreed = agreement.take(now, ending);
     this.doubts += agreed.filter((word) => word.doubt).length;
