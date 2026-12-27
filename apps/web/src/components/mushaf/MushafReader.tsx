@@ -82,6 +82,7 @@ import { trpc } from "@/providers/trpc";
 import { authStore } from "@/lib/auth";
 import { ensureReciter, useMushafSignIn } from "@/lib/mushaf-only";
 import type { WordFeedbackState } from "@/lib/mushaf/word-presentation";
+import { doubtedWordKeys, withDoubts } from "@/lib/recitation-ai/doubtedWords";
 import { readAccountStorage, writeAccountStorage } from "@/lib/account-storage";
 
 const FOCUS_DELAY = 4000; // ms قبل إخفاء الأدوات تلقائياً
@@ -793,6 +794,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     },
   ) => {
     setAiRevealActive(true);
+    doubtsRef.current.clear();
     setLiveReveal({ revealedWords: new Map(), currentWord: null, wordStates: new Map() });
     setAiSummary(null);
     setStrictHoldActive(false);
@@ -965,6 +967,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   }, [page]);
 
   /** كشف الـ matcher + كلمات التلميح + حالات المحرك في تحديث React واحد. */
+  /** كلمات شكّ فيها متعرّف واحد فقط في هذه الجلسة: علامة خفيفة بلا إيقاف. */
+  const doubtsRef = useRef(new Set<string>());
   const publishLiveReveal = useCallback((
     revealed: Map<string, number>,
     current: CanonicalQuranWord | null,
@@ -983,7 +987,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     for (const word of judged?.earlyWords ?? []) {
       revealedWords.set(word.verseKey, Math.max(revealedWords.get(word.verseKey) ?? 0, word.position));
     }
-    const wordStates = judgeRef.current?.shownStates() as ReadonlyMap<string, WordFeedbackState> | undefined ?? new Map();
+    const judgedStates = judgeRef.current?.shownStates() as Map<string, WordFeedbackState> | undefined ?? new Map<string, WordFeedbackState>();
+    const wordStates = withDoubts(judgedStates, doubtsRef.current);
     const currentWord = rewound && matcher
       ? matcher.wordAt(matcher.committedIndex() - 1)
       : !sessionHiddenRef.current && judged?.reading ? judged.reading : current;
@@ -1147,6 +1152,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
           confirmationEligible: event.confirmationEligible,
           wordParts: event.wordParts,
         }) ?? null;
+    for (const key of doubtedWordKeys(event.text, event.isFinal ? event.wordDoubts : undefined, matcher.committedIndex(), (index) => matcher.wordAt(index))) doubtsRef.current.add(key);
     // متابعة قارئ: الموضع فقط، بلا محرك أخطاء (القارئ ليس المستخدم).
     const match = judged?.live ? { ...judged.live, stable: judged.stable } : matcher.feed(event);
     live.markPipelineMilestone("matcherEndMs");
@@ -1367,6 +1373,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       engineRef.current = null;
       matcherSessionIdRef.current = null;
       setAiRevealActive(false);
+      doubtsRef.current.clear();
       setLiveReveal({ revealedWords: new Map(), currentWord: null, wordStates: new Map() });
     }
   }, [live.cancel, live.state, sessionActive]);
@@ -1557,7 +1564,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       verseKey,
       position,
       expectedText: word.displayText,
-      state: engine.stateAt(index),
+      state: shown === "POSSIBLE_ERROR" ? shown : engine.stateAt(index),
       kind: (engine.mistakeAt(index)?.kind as MistakePopoverData["kind"]) ?? null,
       x: point.x,
       y: point.y,
@@ -1609,6 +1616,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       strictHoldRef.current = false;
       setStrictHoldActive(false);
       setAiRevealActive(true);
+      doubtsRef.current.clear();
       setLiveReveal({ revealedWords: new Map(), currentWord: null, wordStates: new Map() });
     },
     startAi: async (startPage, startVerseKey) => {

@@ -11,7 +11,9 @@ import { TILAWI_INPUT_SAMPLE_RATE_HZ, TilawiStreamingProvider } from "../recitat
 import { decodeAudioFrame, MAX_BASE64_AUDIO_CHARS } from "./recitationAudioFrame";
 import { isRecitationAudioCodec, RECITATION_AUDIO_CODECS, type RecitationAudioCodec } from "@workspace/tabyan-domain/recitation-audio-codec";
 import { sharedTilawiModel } from "../recitation-providers/tilawi/tilawiModel";
-import { ZIPFORMER_INPUT_SAMPLE_RATE_HZ, ZipformerStreamingProvider } from "../recitation-providers/zipformer/ZipformerStreamingProvider";
+import { ZIPFORMER_INPUT_SAMPLE_RATE_HZ } from "../recitation-providers/zipformer/ZipformerStreamingProvider";
+import { createZipformerProvider } from "../recitation-providers/zipformer/createZipformerProvider";
+import { secondListenerEnabled, sharedTilawa } from "../recitation-providers/zipformer/tilawaListener";
 import { sharedZipformerModel } from "../recitation-providers/zipformer/zipformerModel";
 import { NabrQrcSpeechProvider } from "../recitation-providers/NabrQrcSpeechProvider";
 import { NabrQrcOneShotTestGate } from "../recitation-providers/nabr-qrc-one-shot-test";
@@ -152,6 +154,12 @@ export function attachRecitationRealtime(server: Server) {
     model.then(
       () => logger.info({ provider }, "Recitation model loaded"),
       (error: unknown) => logger.error({ err: error, provider }, "Recitation model unavailable"),
+    );
+  }
+  if (provider === "zipformer" && secondListenerEnabled()) {
+    sharedTilawa().then(
+      () => logger.info("Second listener loaded"),
+      (error: unknown) => logger.error({ err: error }, "Second listener unavailable"),
     );
   }
   const wss = new WebSocketServer({ noServer: true, maxPayload: 48 * 1024, perMessageDeflate: false });
@@ -394,6 +402,7 @@ export function attachRecitationRealtime(server: Server) {
         confidence: normalized.confidenceHint,
         wordConfidences: normalized.wordConfidences,
         wordParts: normalized.wordParts,
+        wordDoubts: normalized.wordDoubts,
         // Where in the session's audio the last word ends: the client times its appearance from it.
         endMs: event.endMs,
         eventId: normalized.providerEventId,
@@ -557,7 +566,7 @@ export function attachRecitationRealtime(server: Server) {
 
     const connectZipformer = () => {
       logger.info("recitation realtime zipformer connection attempt");
-      provider = new ZipformerStreamingProvider(providerEvents("zipformer"));
+      provider = createZipformerProvider(providerEvents("zipformer"));
       provider.connect();
     };
 

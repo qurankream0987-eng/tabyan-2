@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { logger } from "../../lib/logger";
 import type { SpeechRecognitionProvider, SpeechRecognitionProviderEvents } from "../types";
 import { pcm16ToModelInput } from "../tilawi/pcm";
+import { Agreement, type AgreedWord, type SecondListener } from "./agreement";
 import { SAMPLE_RATE_HZ } from "./fbank";
 import { PhonemeReader, type ReadWord } from "./phonemeReader";
 import { sharedZipformerModel, type PhonemeRecognizer, type PhonemeStream } from "./zipformerModel";
@@ -22,6 +24,8 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
   readonly name = "zipformer" as const;
   private stream: PhonemeStream | null = null;
   private reader: PhonemeReader | null = null;
+  private second: SecondListener | null = null;
+  private agreement: Agreement | null = null;
   private connecting = false;
   private closed = false;
   private failed = false;
@@ -42,18 +46,30 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
   private audioSamples = 0;
   private workMs = 0;
   private readMsMax = 0;
+  private doubts = 0;
+  private pushedSamples = 0;
 
   constructor(
     private readonly events: SpeechRecognitionProviderEvents,
     private readonly loadModel: () => Promise<PhonemeRecognizer> = sharedZipformerModel,
     private readonly inputSampleRateHz: number = ZIPFORMER_INPUT_SAMPLE_RATE_HZ,
+    /** Without one, the first recognizer decides alone. */
+    private readonly loadSecond: (() => Promise<SecondListener>) | null = null,
   ) {}
 
   connect() {
     if (this.stream || this.closed || this.connecting) return;
     this.connecting = true;
-    this.loadModel().then((model) => {
-      if (this.closed) return;
+    const second = this.loadSecond?.().catch((error: unknown) => {
+      logger.warn({ err: error }, "Second listener unavailable; the first one goes on alone");
+      return null;
+    }) ?? null;
+    Promise.all([this.loadModel(), second]).then(([model, listener]) => {
+      if (this.closed) { listener?.close(); return; }
+      if (listener) {
+        this.second = listener;
+        this.agreement = new Agreement(model.quran.texts, model.quran.mushafWords, listener);
+      }
       this.stream = model.createStream();
       this.reader = new PhonemeReader(model.quran);
       this.events.onConnectionPhase?.("SESSION_CONFIGURED");
@@ -100,6 +116,7 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
   close() {
     this.closed = true;
     this.queue = [];
+    this.second?.close();
   }
 
   isOpen() {
@@ -115,6 +132,7 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
       audioSeconds: Math.round(audioSeconds * 10) / 10,
       workMsPerAudioSecond: audioSeconds ? Math.round(this.workMs / audioSeconds) : 0,
       readMsMax: Math.round(this.readMsMax),
+      ...(this.second ? { doubts: this.doubts } : {}),
     };
   }
 
@@ -132,7 +150,11 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
         const startedAt = performance.now();
         const heardBefore = stream.heardSeconds;
         const units = [];
-        for (const samples of waiting) units.push(...await stream.push(samples));
+        for (const samples of waiting) {
+          this.second?.push(samples);
+          this.pushedSamples += samples.length;
+          units.push(...await stream.push(samples));
+        }
         if (!this.isOpen()) return;
         const ending = this.finalCommit !== null && !this.queue.length;
         if (stream.heardSeconds > heardBefore || ending) {
@@ -143,8 +165,9 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
           const readAt = performance.now();
           const { settled, pending } = reader.read(units, stream.heardSeconds, ending ? "all" : "agreed");
           this.readMsMax = Math.max(this.readMsMax, performance.now() - readAt);
-          this.emit(settled, pending);
-        }
+          await this.agree(settled, pending, ending);
+        } else if (this.agreement?.undecided) await this.agree([], null, false);
+        if (!this.isOpen()) return;
         // Audio already waiting makes this look out of date.
         const ahead = ending || this.queue.length ? null : await stream.peek();
         if (!this.isOpen()) return;
@@ -169,7 +192,21 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
     }
   }
 
-  private emit(settled: ReadWord[], pending: ReadWord[]) {
+  /** Settled words go out once both recognizers were asked; `pending` null: nothing new is being said. */
+  private async agree(settled: ReadWord[], pending: ReadWord[] | null, ending: boolean) {
+    const { agreement, second } = this;
+    if (!agreement || !second) { this.emit(settled, pending ?? []); return; }
+    const now = this.pushedSamples / SAMPLE_RATE_HZ;
+    agreement.add(settled, now);
+    if (agreement.undecided) await second.caughtUp();
+    if (!this.isOpen()) return;
+    const agreed = agreement.take(now, ending);
+    this.doubts += agreed.filter((word) => word.doubt).length;
+    if (pending || agreed.length) this.emit(agreed, pending ?? []);
+  }
+
+  private emit(settled: AgreedWord[], said: ReadWord[]) {
+    const pending = this.agreement?.shown ?? said;
     if (settled.length) {
       this.send(settled, true);
       this.itemSequence += 1;
@@ -181,7 +218,7 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
     this.pendingText = text;
   }
 
-  private send(words: ReadWord[], isFinal: boolean) {
+  private send(words: AgreedWord[], isFinal: boolean) {
     const last = words[words.length - 1];
     this.events.onTranscript({
       text: words.map((word) => word.text).join(" "),
@@ -193,6 +230,7 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
       confidence: words.length ? Math.min(...words.map((word) => word.confidence)) : undefined,
       wordConfidences: words.map((word) => Math.round(word.confidence * 1000) / 1000),
       ...(isFinal && words.some((word) => word.part !== undefined) ? { wordParts: words.map((word) => word.part ?? 1) } : {}),
+      ...(isFinal && words.some((word) => word.doubt) ? { wordDoubts: words.map((word) => (word.doubt ? 1 : 0)) } : {}),
       confirmationEligible: isFinal,
     });
   }

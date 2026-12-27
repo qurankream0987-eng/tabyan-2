@@ -12,6 +12,8 @@ export interface ReadWord {
    * the share of its letters said right before that.
    */
   part?: number;
+  /** Number in the mushaf of the word it was said for. */
+  place?: number;
 }
 
 /** Readings this much costlier than the best are dropped. */
@@ -383,7 +385,7 @@ export class PhonemeReader {
   private settle(read: Read, words: ReadWord[], out: ReadWord[]) {
     for (const { text, startSeconds, endSeconds, confidence, part } of words) {
       // One mushaf word may be written with a space; every client counts words by spaces.
-      for (const piece of text.split(" ")) out.push({ text: piece, startSeconds, endSeconds, confidence, ...(part === undefined ? {} : { part }) });
+      for (const piece of text.split(" ")) out.push({ text: piece, startSeconds, endSeconds, confidence, place: read.word, ...(part === undefined ? {} : { part }) });
     }
     this.settledUntil = read.end;
     this.settledWord = read.word;

@@ -76,6 +76,7 @@ export type ProviderObservation =
       wordConfidences?: number[];
       /** For each word, the share of it (0..1) said right before the reader went wrong inside it; 1 for a word said whole. */
       wordParts?: number[];
+      wordDoubts?: number[];
       confirmationEligible?: boolean;
       timingHint?: { startMs?: number; endMs?: number };
     })
@@ -127,6 +128,7 @@ export type NormalizedRecitationEvent =
       confidenceHint?: number;
       wordConfidences?: number[];
       wordParts?: number[];
+      wordDoubts?: number[];
       confirmationEligible?: boolean;
       timingHint?: { startMs?: number; endMs?: number };
     })
@@ -165,6 +167,7 @@ export interface MatcherTranscriptInput {
   confidence?: number;
   wordConfidences?: number[];
   wordParts?: number[];
+  wordDoubts?: number[];
   receivedAt: number;
   itemId: string;
   confirmationEligible?: boolean;
@@ -201,6 +204,7 @@ export class NormalizedTranscriptMatcherBridge {
       ...(event.confidenceHint === undefined ? {} : { confidence: event.confidenceHint }),
       ...(event.wordConfidences === undefined ? {} : { wordConfidences: event.wordConfidences }),
       ...(event.wordParts === undefined ? {} : { wordParts: event.wordParts }),
+      ...(event.wordDoubts === undefined ? {} : { wordDoubts: event.wordDoubts }),
       receivedAt: event.timestamp,
       itemId,
       ...(event.confirmationEligible === undefined
@@ -317,6 +321,7 @@ export function normalizeProviderObservation(
       );
       const wordConfidences = shares(observation.wordConfidences);
       const wordParts = shares(observation.wordParts);
+      const wordDoubts = shares(observation.wordDoubts);
       return {
         ...base,
         type: observation.completeness,
@@ -325,6 +330,7 @@ export function normalizeProviderObservation(
         ...(confidenceHint === undefined ? {} : { confidenceHint }),
         ...(wordConfidences === undefined ? {} : { wordConfidences }),
         ...(wordParts === undefined ? {} : { wordParts }),
+        ...(wordDoubts === undefined ? {} : { wordDoubts }),
         ...(observation.confirmationEligible === undefined
           ? {}
           : { confirmationEligible: observation.confirmationEligible }),

@@ -18,6 +18,8 @@ export interface CanonicalTranscriptEvent {
   wordConfidences?: number[];
   /** For each word, the share of it (0..1) said right before the reader went wrong inside it; 1 for a word said whole. */
   wordParts?: number[];
+  /** For each word, 1 when only one recognizer doubted it: it does not stop the reader, but may be marked lightly. */
+  wordDoubts?: number[];
   /**
    * For each word that is not one of the expected words: how much better the audio fits it
    * than the best-fitting expected word, in nats (null for an expected word). Diagnostic.

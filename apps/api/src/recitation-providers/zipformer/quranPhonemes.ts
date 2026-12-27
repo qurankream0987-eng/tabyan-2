@@ -1,5 +1,6 @@
 import { normalizeQuranText } from "@workspace/tabyan-domain/quran-normalizer";
 import { recitedText } from "@workspace/tabyan-domain/recited-words";
+import { AyahStarts } from "./ayahStarts";
 
 /** One ayah: its key, its words as the clients compare them, and the units heard in each. */
 export type PhonemeRow = [key: string, words: string[], units: number[][]];
@@ -40,6 +41,10 @@ export class QuranPhonemes {
   /** First unit of each word; one more entry closes the last. */
   readonly starts: Int32Array;
   readonly texts: string[];
+  /** How many of them are the mushaf's; the formulas said around a recitation follow. */
+  readonly mushafWords: number;
+  /** First words of the ayahs. */
+  readonly ayahs: AyahStarts;
   /** Cost of hearing unit `b` where `a` belongs, at `a * size + b`. */
   readonly substitution: Float32Array;
   /** Cost of a unit of the mushaf going unheard, and of an extra one being heard. */
@@ -60,6 +65,8 @@ export class QuranPhonemes {
     this.blank = this.names.indexOf("<blank>");
     const all: PhonemeRow[] = [...rows, ...AROUND.map(([text, sounds]): PhonemeRow => ["", text.split(" "), sounds.split(" ").map((word) => this.tokenize(word))])];
 
+    this.ayahs = new AyahStarts(rows);
+    this.mushafWords = this.ayahs.words;
     this.texts = [];
     const units: number[] = [];
     const wordOf: number[] = [];

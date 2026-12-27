@@ -104,6 +104,7 @@ export function normalizeTranscriptEvent(
     ...(event.confidence === undefined ? {} : { confidenceHint: event.confidence }),
     ...(event.wordConfidences === undefined ? {} : { wordConfidences: event.wordConfidences }),
     ...(event.wordParts === undefined ? {} : { wordParts: event.wordParts }),
+    ...(event.wordDoubts === undefined ? {} : { wordDoubts: event.wordDoubts }),
     ...(event.confirmationEligible === undefined
       ? {}
       : { confirmationEligible: event.confirmationEligible }),

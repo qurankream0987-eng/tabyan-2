@@ -54,6 +54,8 @@ async function buildAll() {
       "knex",
       "typeorm",
       "onnxruntime-node",
+      // Reads its Quran reference beside its own files.
+      "@tilawa/core",
       "@tensorflow/*",
       "@prisma/client",
       "@mikro-orm/*",
