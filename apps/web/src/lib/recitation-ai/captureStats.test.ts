@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CaptureStats, microphoneKind } from "./captureStats";
+import { BROWSER_KIND, CaptureStats, clientEnvironment, DEVICE_KIND, microphoneKind, OS_KIND } from "./captureStats";
 
 const speech = { rms: 0.1, clippedRatio: 0 };
 
@@ -36,6 +36,18 @@ describe("CaptureStats", () => {
     stats.opened(48_000, {}, "AirPods of Someone");
     stats.frame(2_400, speech, null, 0);
     expect(Object.values(stats.summary()!).every((value) => typeof value === "number")).toBe(true);
+  });
+
+  it("classifies device, OS and browser as coarse numbers without storing user agent strings", () => {
+    expect(clientEnvironment("Mozilla/5.0 (iPhone; CPU iPhone OS 15_6 like Mac OS X) AppleWebKit/605.1.15 Version/15.6 Mobile/15E148 Safari/604.1")).toEqual({
+      deviceKind: DEVICE_KIND.phone, osKind: OS_KIND.ios, osMajor: 15, browserKind: BROWSER_KIND.safari, browserMajor: 15,
+    });
+    expect(clientEnvironment("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36")).toEqual({
+      deviceKind: DEVICE_KIND.phone, osKind: OS_KIND.android, osMajor: 14, browserKind: BROWSER_KIND.chrome, browserMajor: 131,
+    });
+    expect(clientEnvironment("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")).toEqual({
+      deviceKind: DEVICE_KIND.desktop, osKind: OS_KIND.windows, osMajor: 10, browserKind: BROWSER_KIND.edge, browserMajor: 131,
+    });
   });
 
   it("has nothing to say before any sound", () => {

@@ -19,7 +19,14 @@ const RANGES = {
   echoCancellation: [-1, 1],
   headset: [-1, 1],
 } as const;
-export type ClientCapture = Record<keyof typeof RANGES, number>;
+const OPTIONAL_RANGES = {
+  deviceKind: [0, 3],
+  osKind: [0, 6],
+  osMajor: [0, 99],
+  browserKind: [0, 7],
+  browserMajor: [0, 999],
+} as const;
+export type ClientCapture = Record<keyof typeof RANGES, number> & Partial<Record<keyof typeof OPTIONAL_RANGES, number>>;
 
 /** The browser's microphone numbers for the session log: these, bounded, and nothing else it sent. */
 export function readClientCapture(value: unknown): ClientCapture | null {
@@ -29,7 +36,13 @@ export function readClientCapture(value: unknown): ClientCapture | null {
   for (const [field, [least, most]] of Object.entries(RANGES)) {
     const number = source[field];
     if (typeof number !== "number" || !(number >= least && number <= most)) return null;
-    result[field as keyof ClientCapture] = Math.round(number);
+    result[field as keyof typeof RANGES] = Math.round(number);
+  }
+  for (const [field, [least, most]] of Object.entries(OPTIONAL_RANGES)) {
+    const number = source[field];
+    if (typeof number === "number" && number >= least && number <= most) {
+      result[field as keyof typeof OPTIONAL_RANGES] = Math.round(number);
+    }
   }
   return result;
 }

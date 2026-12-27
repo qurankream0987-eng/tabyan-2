@@ -18,6 +18,22 @@ from pathlib import Path
 from typing import Any
 
 
+DEVICE_NAMES = {0: "unknown", 1: "desktop", 2: "phone", 3: "tablet"}
+OS_NAMES = {0: "unknown", 1: "iOS", 2: "Android", 3: "Windows", 4: "macOS", 5: "Linux", 6: "ChromeOS"}
+BROWSER_NAMES = {0: "unknown", 1: "Safari", 2: "Chrome", 3: "Edge", 4: "Firefox", 5: "Samsung", 6: "Opera", 7: "other"}
+
+
+def format_env(capture: dict[str, Any] | None) -> str:
+    if not capture or "deviceKind" not in capture:
+        return "unknown"
+    dev = DEVICE_NAMES.get(capture.get("deviceKind", 0), "unknown")
+    os_name = OS_NAMES.get(capture.get("osKind", 0), "unknown")
+    os_ver = f" {capture['osMajor']}" if capture.get("osMajor") else ""
+    br_name = BROWSER_NAMES.get(capture.get("browserKind", 0), "unknown")
+    br_ver = f" {capture['browserMajor']}" if capture.get("browserMajor") else ""
+    return f"{dev}/{os_name}{os_ver}/{br_name}{br_ver}"
+
+
 def classify_session(attr: dict[str, Any], min_heard: float = 98.0) -> dict[str, Any]:
     capture = attr.get("clientCapture")
     audio_bytes = attr.get("audioBytesCount") or 0
@@ -45,6 +61,7 @@ def classify_session(attr: dict[str, Any], min_heard: float = 98.0) -> dict[str,
     return {
         "status": status,
         "reason": reason,
+        "env": format_env(capture),
         "audioSeconds": audio_sec,
         "droppedAudioChunkCount": dropped,
         "providerErrorCount": provider_errors,
@@ -80,7 +97,7 @@ def main() -> int:
         counts[res["status"]] = counts.get(res["status"], 0) + 1
         if res["status"] in {"CAPTURE_LOSS", "MODEL_EVAL_ELIGIBLE"}:
             print(
-                f"{ts} | {res['status']:19s} | {res['audioSeconds']:5.2f}s | "
+                f"{ts} | {res['status']:19s} | {res['env']:28s} | {res['audioSeconds']:5.2f}s | "
                 f"ctx={res['contextHz']} trk={res['trackHz']} | "
                 f"work={res['workMsPerAudioSecond']}ms/s | {res['reason']}"
             )

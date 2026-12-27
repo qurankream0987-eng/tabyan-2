@@ -17,3 +17,9 @@ test("refuses missing, non-numeric and absurd values", () => {
     assert.equal(readClientCapture(bad), null);
   }
 });
+
+test("accepts bounded device, OS and browser codes and omits invalid ones", () => {
+  const env = { deviceKind: 2, osKind: 1, osMajor: 15, browserKind: 1, browserMajor: 15 };
+  assert.deepEqual(readClientCapture({ ...capture, ...env, longestGapMs: 61 }), { ...capture, ...env, longestGapMs: 61 });
+  assert.deepEqual(readClientCapture({ ...capture, longestGapMs: 61, osMajor: 999, browserKind: "safari" }), { ...capture, longestGapMs: 61 });
+});
