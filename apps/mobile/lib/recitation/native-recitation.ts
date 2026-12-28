@@ -43,6 +43,8 @@ function openRecordingAudioSession(owner: object) {
     iosMode: "default",
     // Without defaultToSpeaker the cues would come out of the earpiece.
     iosOptions: ["defaultToSpeaker", "allowBluetoothHFP"],
+    // iOS mutes vibration while the microphone records, unless asked; a mistake is told by one.
+    iosAllowHaptics: true,
   });
 }
 

@@ -1203,7 +1203,11 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       beginning: (engine.strictHoldAt ?? matcher.committedIndex()) <= followStartIndexRef.current,
       at: performance.now(),
     }, { engine, matcher }) : null;
-    if (shake) mistakeShakeRef.current = shake;
+    if (shake) {
+      mistakeShakeRef.current = shake;
+      // هزة خفيفة للجهاز نفسه حيث يدعمها المتصفح (أندرويد)؛ متصفح الآيفون لا يتيحها.
+      navigator.vibrate?.(60);
+    }
     const holding = engine?.strictHoldAt != null;
     if (holding !== strictHoldRef.current) {
       strictHoldRef.current = holding;

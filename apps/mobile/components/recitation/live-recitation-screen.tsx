@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, Vibration, View } from "react-native";
 import { useKeepAwake } from "expo-keep-awake";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -90,6 +90,11 @@ export function LiveRecitationScreen({
   const turn = usePageTurn(shown?.p, size.width);
   // Only while the reader is held on it: a mistake he went on past stays red without a message.
   const stopped = match?.stopped ?? false;
+  // The phone buzzes once each time he is stopped on a word. An iPhone has one length only.
+  const stoppedOn = match?.stopped ? match.readingWords : null;
+  useEffect(() => {
+    if (stoppedOn !== null) Vibration.vibrate(60);
+  }, [stoppedOn]);
   const status = phase === "preparing" ? "تجهيز الميكروفون…"
     : phase === "reconnecting" ? "انقطع الاتصال — جارٍ إعادة المحاولة…"
     : phase === "ending" ? "جارٍ إنهاء الجلسة…"
