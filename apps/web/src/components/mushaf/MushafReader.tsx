@@ -10,7 +10,7 @@ import MushafControls from "./MushafControls";
 import MushafAudioBar from "./MushafAudioBar";
 import MushafIndexSheet from "./MushafIndexSheet";
 import MushafSearchSheet, { type VoiceSearchState } from "./MushafSearchSheet";
-import { loadQuranSearchIndex, searchQuran } from "@/lib/recitation-ai/quranSearch";
+import { isQuranVocabularyWord, loadQuranSearchIndex, searchQuran } from "@/lib/recitation-ai/quranSearch";
 import MemorizeSheet from "./MemorizeSheet";
 import RecitationSetupSheet from "./RecitationSetupSheet";
 import RecitationSessionBar from "./RecitationSessionBar";
@@ -26,7 +26,7 @@ import { getGeneralRecitationFollowTarget } from "@/lib/mushaf/recitationPageFol
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { createFrameScheduler } from "@/lib/mushaf/frame-scheduler";
 import { ensurePageFont, retainPageFonts } from "@/lib/mushaf/fonts";
-import { shakingWord } from "@/lib/mushaf/stop-shake";
+import { MistakeShaker, type MistakeShake } from "@/lib/mushaf/mistake-shake";
 import { useZoomPan } from "@/lib/mushaf/useZoomPan";
 import { useAudioPlayer, loadLastListen } from "@/lib/mushaf/useAudioPlayer";
 import { RecitationCuePlayer, getRecitationCuesEnabled, setRecitationCuesEnabled } from "@/lib/mushaf/recitation-cues";
@@ -311,7 +311,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     revealedWords: Map<string, number>;
     currentWord: CanonicalQuranWord | null;
     sayingWord?: { verseKey: string; position: number; part: number; wrong?: boolean } | null;
-    shakingWord?: { verseKey: string; position: number } | null;
+    mistakeShake?: MistakeShake | null;
     wordStates: ReadonlyMap<string, WordFeedbackState>;
   }>({ revealedWords: new Map(), currentWord: null, wordStates: new Map() });
   // محرك حالات الكلمات/الأخطاء فوق الـ matcher؛ كلاهما يعيش خارج React state.
@@ -483,7 +483,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       currentVerseKey: rec.currentVerseKey,
       currentWord: aiReveal ? liveReveal.currentWord : null,
       sayingWord: aiReveal ? liveReveal.sayingWord : null,
-      shakingWord: aiReveal ? liveReveal.shakingWord : null,
+      mistakeShake: aiReveal ? liveReveal.mistakeShake : null,
       revealedWords: aiReveal ? liveReveal.revealedWords : rec.revealedWords,
       wordStates: aiReveal ? liveReveal.wordStates : undefined,
     };
@@ -853,6 +853,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       });
     }
     followStartIndexRef.current = judge.matcher.committedIndex();
+    mistakeShakerRef.current.reset();
+    mistakeShakeRef.current = null;
     matcherSessionIdRef.current = options.sessionId;
     traceAi("QURAN_MATCHER_READY", {
       wordCount: words.length,
@@ -974,6 +976,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   /** كشف الـ matcher + كلمات التلميح + حالات المحرك في تحديث React واحد. */
   /** كلمات شكّ فيها متعرّف واحد فقط في هذه الجلسة: علامة خفيفة بلا إيقاف. */
   const doubtsRef = useRef(new Set<string>());
+  /** المكان الذي يهتز لحظة الخطأ: تنبيه فقط، والحكم للمحرك وحده. */
+  const mistakeShakerRef = useRef(new MistakeShaker(isQuranVocabularyWord));
+  const mistakeShakeRef = useRef<MistakeShake | null>(null);
   const publishLiveReveal = useCallback((
     revealed: Map<string, number>,
     current: CanonicalQuranWord | null,
@@ -1000,10 +1005,11 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     const saying = judged?.saying;
     const sayingWord = saying ? { verseKey: saying.word.verseKey, position: saying.word.position, part: saying.part, wrong: saying.wrong } : null;
     const engine = engineRef.current;
-    const shaking = engine && matcher
-      ? shakingWord(engine.strictHoldAt, (index) => matcher.wordAt(index), (index) => engine.stateAt(index))
-      : null;
-    setLiveReveal({ revealedWords, currentWord, sayingWord, shakingWord: shaking, wordStates });
+    // يبقى مكان الخطأ معلَّماً ما دامت كلمته هي المطلوبة، ويزول متى قُرئت أو تجاوزها القارئ.
+    const due = engine && matcher ? matcher.wordAt(engine.strictHoldAt ?? matcher.committedIndex()) : null;
+    const shake = mistakeShakeRef.current;
+    if (shake && (shake.verseKey !== due?.verseKey || shake.position !== due.position)) mistakeShakeRef.current = null;
+    setLiveReveal({ revealedWords, currentWord, sayingWord, mistakeShake: mistakeShakeRef.current, wordStates });
   }, []);
 
   /**
@@ -1071,6 +1077,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       peekLevelRef.current = null;
       strictHoldRef.current = false;
       setStrictHoldActive(false);
+      mistakeShakerRef.current.reset();
+      mistakeShakeRef.current = null;
       setPopover(null);
       // آية اختارها القارئ: أول كلمة منها بلون المتابعة، ليرى من أين يبدأ. وفي الإخفاء تبقى مخفية.
       const from = place.heard.length ? null : judge.matcher.wordAt(judge.matcher.committedIndex());
@@ -1187,6 +1195,15 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         wordAt: (index) => matcher.wordAt(index),
       });
     }
+    const shake = event.isFinal && engine && judged ? mistakeShakerRef.current.hear({
+      text: event.text,
+      wordConfidences: event.wordConfidences,
+      wordParts: event.wordParts,
+      repeated: judged.diagnostics.repeatedPosition,
+      beginning: (engine.strictHoldAt ?? matcher.committedIndex()) <= followStartIndexRef.current,
+      at: performance.now(),
+    }, { engine, matcher }) : null;
+    if (shake) mistakeShakeRef.current = shake;
     const holding = engine?.strictHoldAt != null;
     if (holding !== strictHoldRef.current) {
       strictHoldRef.current = holding;
@@ -1239,7 +1256,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       // انتقال حالة (خطأ محتمل→مصحَّح بإعادة القراءة) قد يصل دون التزام جديد.
       // والكلمة التي اكتملت في نص جزئي تظهر مقروءةً قبل أن يحكم عليها النهائي.
       const early = earlySignature(judged);
-      if (changed.length || rewound || early !== shownEarlyRef.current) {
+      if (changed.length || rewound || shake || early !== shownEarlyRef.current) {
         shownEarlyRef.current = early;
         publishLiveReveal(match.revealedWords, match.current, rewound, judged);
         requestAnimationFrame(() => {
@@ -1619,6 +1636,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       matcherRef.current = judge.matcher;
       engineRef.current = judge.engine;
       placeFinderRef.current = null; // السؤال يحدد الموضع.
+      followStartIndexRef.current = -1;
+      mistakeShakerRef.current.reset();
+      mistakeShakeRef.current = null;
       movingFinalsRef.current = null;
       shownEarlyRef.current = "";
       for (const word of words) {

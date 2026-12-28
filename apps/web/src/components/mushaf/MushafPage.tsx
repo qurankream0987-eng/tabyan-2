@@ -20,7 +20,7 @@ import { toArabicDigits } from "@/lib/mushaf/format";
 import { buildPageLines, type MushafPageData, type LineWord } from "@/lib/mushaf/types";
 import { useSaidTrail } from "@/lib/mushaf/said-trail";
 import { glideWord } from "@/lib/mushaf/older-browsers";
-import { getSayingStyle, getWordPresentationStyle, GLIDES_BY_ITSELF, type WordFeedbackState } from "@/lib/mushaf/word-presentation";
+import { getMistakePlaceStyle, getSayingStyle, getWordPresentationStyle, GLIDES_BY_ITSELF, type WordFeedbackState } from "@/lib/mushaf/word-presentation";
 import { JUZ_LIST, SURAHS } from "@/lib/quran-data";
 import { vocalizedSurahTitle } from "@workspace/tabyan-domain/quran-surah-names";
 import type { HideMode } from "@/lib/recitation-types";
@@ -49,8 +49,8 @@ export interface RecitationPageProps {
   currentWord: { verseKey: string; position: number } | null;
   /** الكلمة التي تُنطق الآن وما قيل منها (0..1)، للعرض فقط. */
   sayingWord?: { verseKey: string; position: number; part: number; wrong?: boolean } | null;
-  /** آخر كلمة صحيحة قبل خطأ أوقف القارئ: تهتز هزة خفيفة مرة عند كل توقف. */
-  shakingWord?: { verseKey: string; position: number } | null;
+  /** مكان الكلمة المطلوبة حين قيل غيرها: يهتز مع كل خطأ فيه (times)، ظاهرةً كانت الكلمة أو مخفية. */
+  mistakeShake?: { verseKey: string; position: number; times: number } | null;
   revealedWords: Map<string, number>;
   /** حالات تغذية AI الراجعة ("verseKey:position") — لون/خط سفلي فقط. */
   wordStates?: ReadonlyMap<string, WordFeedbackState>;
@@ -280,16 +280,17 @@ function MushafPage({
                   const feedback = w.type === 0 && opacity > 0
                     ? recitation?.wordStates?.get(`${w.verseKey}:${w.position}`)
                     : undefined;
+                  const shake = recitation?.mistakeShake;
+                  const isShaking = w.type === 0 && shake?.verseKey === w.verseKey && shake.position === w.position;
                   const saying = recitation?.sayingWord;
                   // لا تُكشف حروف كلمة إلا حيث يكشف الوضع نفسه الكلمات تباعاً. و«سُمعت ولم تُحسم»
                   // ليست حكماً، فلا تحجب الحروف؛ والكلمة الموقوف عندها تُظهر أين أخطأ القارئ.
                   const isSaying = !!saying && w.type === 0
                     && (!feedback || feedback === "HEARD_PENDING" || feedback === "CONFIRMED_ERROR")
                     && saying.verseKey === w.verseKey && saying.position === w.position
+                    // مكان خطأ مخفي: حرفان مثل «الـ» قد يكونان من كلمة أخرى خاطئة، فلا يُخفيان التنبيه.
+                    && (!isShaking || opacity > 0 || saying.wrong || saying.part >= 0.5)
                     && (recitation.hideMode === "progressive_reveal" || recitation.hideMode === "visible_review");
-
-                  const isShaking = w.type === 0 && recitation?.shakingWord?.verseKey === w.verseKey
-                    && recitation.shakingWord.position === w.position;
 
                   // كلمة فرغ منها القارئ للتو: يبلغ اللون آخرها ثم يهدأ، بدل أن تقفز إلى لونها الأخير.
                   const isLeaving = !isSaying && !isShaking && w.type === 0 && opacity > 0 && (feedback === "CORRECT" || feedback === "HEARD_PENDING")
@@ -299,13 +300,14 @@ function MushafPage({
                     <Fragment key={i}>
                       {i > 0 && <span style={{ fontSize: `${QCF_WORD_GAP}em` }}> </span>}
                       <span
-                        className={w.type === 1 ? "tby-ayah-marker" : isShaking ? "tby-stop-shake" : undefined}
+                        className={w.type === 1 ? "tby-ayah-marker" : isShaking ? (shake!.times % 2 ? "tby-mistake-shake" : "tby-mistake-shake-again") : undefined}
                         data-verse={w.verseKey}
                         data-pos={w.position}
                         data-type={w.type}
                         ref={!GLIDES_BY_ITSELF && (isSaying || isLeaving) ? glideWord : undefined}
                         style={isSaying ? getSayingStyle(saying.part, opacity === 0, saying.wrong)
                           : isLeaving ? getSayingStyle(1, recitation?.hideMode === "progressive_reveal", false, true)
+                          : isShaking && opacity === 0 ? getMistakePlaceStyle()
                           : getWordPresentationStyle(opacity, isCurrentWord, isAudioAyah, feedback)}
                       >
                         {w.code}

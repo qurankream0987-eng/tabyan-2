@@ -1986,16 +1986,23 @@
 /* كلمة بدأ نطقها تمتلئ من أولها بدل أن تظهر حروفها دفعة. */
 @keyframes tby-say { from { --tby-said: 0; } }
 
-/* توقّف القارئ عند خطأ: تهتز آخر كلمة صحيحة مرة واحدة. left النسبي لا يحرّك ما حول الكلمة،
-   و transform لا يعمل على كلمة داخل السطر. تبقى مع «تقليل الحركة» أيضًا: بضعة بكسلات في نصف
-   ثانية، وهي نفسها التنبيه إلى الخطأ. */
-@keyframes tby-stop-shake {
+/* قال القارئ غير الكلمة المطلوبة: يهتز مكانها. left النسبي لا يحرّك ما حوله، و transform لا يعمل
+   على كلمة داخل السطر. تبقى مع «تقليل الحركة» أيضًا: بضعة بكسلات في نصف ثانية، وهي نفسها التنبيه.
+   واسمان لحركة واحدة، فالتبديل بينهما يعيدها عند خطأ آخر في المكان نفسه. */
+@keyframes tby-mistake-shake {
   0%, 100% { left: 0; }
   15%, 55% { left: -0.13em; }
   35%, 75% { left: 0.13em; }
   90% { left: -0.05em; }
 }
-.tby-stop-shake { position: relative; animation: tby-stop-shake 480ms ease-in-out !important; }
+@keyframes tby-mistake-shake-again {
+  0%, 100% { left: 0; }
+  15%, 55% { left: -0.13em; }
+  35%, 75% { left: 0.13em; }
+  90% { left: -0.05em; }
+}
+.tby-mistake-shake { position: relative; animation: tby-mistake-shake 480ms ease-in-out !important; }
+.tby-mistake-shake-again { position: relative; animation: tby-mistake-shake-again 480ms ease-in-out !important; }
 
 /* إطار السورة يرسم زخارفه كلها (SurahHeaderOrnament)؛ العنوان وحده فوقه داخل الخرطوشة. */
 .tby-surah-banner .tby-surah-cartouche { width: var(--sb-title-w, 56%); }

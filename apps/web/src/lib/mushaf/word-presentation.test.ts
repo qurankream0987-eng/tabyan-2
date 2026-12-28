@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSayingStyle, getWordPresentationStyle } from "./word-presentation";
+import { getMistakePlaceStyle, getSayingStyle, getWordPresentationStyle } from "./word-presentation";
 
 describe("QCF word presentation", () => {
   it("uses maroon text only for the current AI word", () => {
@@ -92,5 +92,12 @@ describe("the word being said", () => {
     expect(getSayingStyle(1, true, false, true)["--tby-wash"]).toBe("0");
     expect(hidden.margin).toBe(`-${hidden.padding}`);
     for (const property of ["transform", "display", "width"]) expect(hidden).not.toHaveProperty(property);
+  });
+
+  it("shows the empty place of a hidden word without its letters", () => {
+    const style = getMistakePlaceStyle();
+    expect(style.color).toBe("transparent");
+    expect(style.opacity).toBe(1);
+    expect(style.padding ?? style.margin).toBeUndefined();
   });
 });

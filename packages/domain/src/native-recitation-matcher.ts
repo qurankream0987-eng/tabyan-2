@@ -175,7 +175,7 @@ function copyWith<T extends object>(base: T, changes: Partial<T>): T {
 }
 
 /** One letter apart: changed, added or left out. */
-function nearlySame(a: string, b: string) {
+export function nearlySame(a: string, b: string) {
   if (Math.abs(a.length - b.length) > 1) return false;
   let start = 0;
   while (start < a.length && a[start] === b[start]) start += 1;

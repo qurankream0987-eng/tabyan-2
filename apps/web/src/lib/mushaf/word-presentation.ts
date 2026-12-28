@@ -136,7 +136,7 @@ export function getSayingStyle(part: number, hidden: boolean, wrong = false, lea
     color,
     opacity: 1,
     transition: reduced || !byItself ? "none" : `--tby-said ${GLIDE_MS}ms ease-out, --tby-wash ${SAID_TRAIL_MS}ms ease-in`,
-    // عند الخطأ تُترك الحركة لهزة التوقف (tby-stop-shake).
+    // عند الخطأ تُترك الحركة لهزة التوقف (tby-mistake-shake).
     animation: wrong ? undefined : reduced || !byItself ? "none" : `tby-say ${GLIDE_MS}ms ease-out`,
     backgroundImage: `${paint}, linear-gradient(to left, transparent, ${tint} 0.2em, ${tint} calc(${washEdge} - 0.3em), transparent calc(${washEdge}))`,
     backgroundSize: `100% 100%, calc(100% - 2 * ${OVERHANG} + 2 * ${WASH}) 1.35em`,
@@ -150,6 +150,22 @@ export function getSayingStyle(part: number, hidden: boolean, wrong = false, lea
     margin: `-${OVERHANG}`,
     "--tby-said": String(Math.round(part * 100) / 100),
     "--tby-wash": leaving ? "0" : "1",
+  };
+}
+
+/** مكان كلمة مخفية أخطأ القارئ فيها: يظهر فارغاً بلا حروفها، ليُرى اهتزازه. */
+export function getMistakePlaceStyle(): WordPresentationStyle {
+  return {
+    opacity: 1,
+    transition: "none",
+    color: "transparent",
+    background: "rgba(159, 29, 43, 0.13)",
+    borderRadius: "0.18em",
+    textDecorationLine: "underline",
+    textDecorationStyle: "solid",
+    textDecorationColor: ERROR,
+    textDecorationThickness: "2px",
+    textUnderlineOffset: "0.35em",
   };
 }
 
