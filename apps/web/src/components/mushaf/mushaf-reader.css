@@ -1987,15 +1987,15 @@
 @keyframes tby-say { from { --tby-said: 0; } }
 
 /* توقّف القارئ عند خطأ: تهتز آخر كلمة صحيحة مرة واحدة. left النسبي لا يحرّك ما حول الكلمة،
-   و transform لا يعمل على كلمة داخل السطر. */
+   و transform لا يعمل على كلمة داخل السطر. تبقى مع «تقليل الحركة» أيضًا: بضعة بكسلات في نصف
+   ثانية، وهي نفسها التنبيه إلى الخطأ. */
 @keyframes tby-stop-shake {
   0%, 100% { left: 0; }
   15%, 55% { left: -0.13em; }
   35%, 75% { left: 0.13em; }
   90% { left: -0.05em; }
 }
-.tby-stop-shake { position: relative; animation: tby-stop-shake 480ms ease-in-out; }
-@media (prefers-reduced-motion: reduce) { .tby-stop-shake { animation: none; } }
+.tby-stop-shake { position: relative; animation: tby-stop-shake 480ms ease-in-out !important; }
 
 /* إطار السورة يرسم زخارفه كلها (SurahHeaderOrnament)؛ العنوان وحده فوقه داخل الخرطوشة. */
 .tby-surah-banner .tby-surah-cartouche { width: var(--sb-title-w, 56%); }

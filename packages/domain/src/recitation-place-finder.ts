@@ -142,6 +142,8 @@ export class RecitationPlaceFinder {
   /** The surah before was read here, so words that do not open the next one may open another. */
   private afterSurah = false;
   private waiting = false;
+  /** Moved once this session: he no longer begins. */
+  private moved = false;
   private readonly openings: { surah: number; letters: string; fit: LetterFit }[] = [];
   /** Letters heard since following began. */
   private lettersHeard = 0;
@@ -227,7 +229,7 @@ export class RecitationPlaceFinder {
         const letters = spellingSkeleton(token);
         this.lettersHeard += letters.length;
         for (const { fit } of this.openings) fit.hear(letters);
-        found = this.openingByLetters(next, atEnd, placed) ?? this.openingPlace() ?? this.locate(place);
+        found = this.beginning(place, placed) ?? this.openingByLetters(next, atEnd, placed) ?? this.openingPlace() ?? this.locate(place);
         if (next !== undefined && !atEnd && spellingSkeleton(token) === this.words[next].text) {
           placed += 1;
           if (next + 1 < this.words.length) next += 1;
@@ -235,8 +237,36 @@ export class RecitationPlaceFinder {
         }
       }
     }
-    if (found) this.waiting = false;
+    if (found) {
+      this.waiting = false;
+      this.moved = true;
+    }
     return found;
+  }
+
+  /**
+   * A reader may begin at any ayah of the open page («الحمد لله» without the basmala, or the middle
+   * of the page): the first words he says tell which. Only what he begins with, all of it heard right,
+   * and only from an ayah's first word: a word wrong or left out is still a mistake.
+   */
+  private beginning(place: FollowedPlace, placed: number): RecitationPlace | null {
+    if (placed > 0 || this.moved || this.followed || this.heard.length >= MAX_HEARD) return null;
+    const said = this.heard.map(spellingSkeleton);
+    const next = place.next ? this.indexByKey.get(`${place.next.verseKey}:${place.next.position}`) : undefined;
+    for (let from = 0; said.length - from >= OPENING_RUN; from += 1) {
+      const begun = said.slice(from);
+      if (begun.every((word) => BETWEEN.has(word))) return null;
+      const starts = (this.places.get(begun[0]) ?? []).filter((at) => this.words[at].page === place.visiblePage
+        && (this.words[at].position === 1 || at === next)
+        && begun.every((word, i) => this.words[at + i]?.text === word));
+      if (starts.length) {
+        if (starts.length > 1 || starts[0] === next) return null;
+        const first = this.words[starts[0]];
+        return { verseKey: first.verseKey, position: first.position, page: first.page, heard: this.heard.slice(from) };
+      }
+      if (!BETWEEN.has(said[from])) return null;
+    }
+    return null;
   }
 
   private noteOpening(token: string, next: number | undefined, atEnd: boolean, placed: number) {

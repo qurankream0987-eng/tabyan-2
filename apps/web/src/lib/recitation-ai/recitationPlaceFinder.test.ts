@@ -204,6 +204,29 @@ describe("following a reader who reads another place than the open one", () => {
     expect(finder.likelyPage).toBe(542);
   });
 
+  it("lets a reader begin at any ayah of the open page", () => {
+    for (const [page, surah, ayah] of [[1, 1, 2], [1, 1, 5], [562, 67, 5], [3, 2, 8], [50, 3, 3]]) {
+      const { state, say } = reader(page);
+      say(text(surahWords(surah).filter((word) => word.ayah >= ayah)).slice(0, 14));
+      expect([surah, ayah, state.moves]).toEqual([surah, ayah, [`${surah}:${ayah}:1`]]);
+      expect(state.judge.engine.strictHoldAt).toBeNull();
+      expect(state.judge.engine.mistakeRecords()).toEqual([]);
+    }
+    const { state, say } = reader(1);
+    say(["اعوذ", "بالله", "من", "الشيطان", "الرجيم", "الحمد", "لله", "رب", "العالمين"]);
+    expect([state.moves, state.judge.engine.strictHoldAt]).toEqual([["1:2:1"], null]);
+  });
+
+  it("still stops a reader whose first words are wrong or left out", () => {
+    const wrong = reader(1);
+    wrong.say([...BASMALA.slice(0, 2), "الرحيم", "الحمد", "لله"]);
+    expect(wrong.state.judge.engine.strictHoldAt).not.toBeNull();
+    const middle = reader(2);
+    middle.say(["الكتاب", "لا", "ريب"]); // «ذلك» left out.
+    expect(middle.state.moves).toEqual([]);
+    expect(middle.state.judge.engine.strictHoldAt).not.toBeNull();
+  });
+
   it("still stops a followed reader who skips an ayah or slips into another surah", () => {
     const skipped = reader(562);
     const mulk = surahWords(67);
