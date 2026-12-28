@@ -136,7 +136,8 @@ export function getSayingStyle(part: number, hidden: boolean, wrong = false, lea
     color,
     opacity: 1,
     transition: reduced || !byItself ? "none" : `--tby-said ${GLIDE_MS}ms ease-out, --tby-wash ${SAID_TRAIL_MS}ms ease-in`,
-    animation: reduced || wrong || !byItself ? "none" : `tby-say ${GLIDE_MS}ms ease-out`,
+    // عند الخطأ تُترك الحركة لهزة التوقف (tby-stop-shake).
+    animation: wrong ? undefined : reduced || !byItself ? "none" : `tby-say ${GLIDE_MS}ms ease-out`,
     backgroundImage: `${paint}, linear-gradient(to left, transparent, ${tint} 0.2em, ${tint} calc(${washEdge} - 0.3em), transparent calc(${washEdge}))`,
     backgroundSize: `100% 100%, calc(100% - 2 * ${OVERHANG} + 2 * ${WASH}) 1.35em`,
     backgroundPosition: "center",

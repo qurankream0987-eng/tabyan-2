@@ -49,6 +49,8 @@ export interface RecitationPageProps {
   currentWord: { verseKey: string; position: number } | null;
   /** الكلمة التي تُنطق الآن وما قيل منها (0..1)، للعرض فقط. */
   sayingWord?: { verseKey: string; position: number; part: number; wrong?: boolean } | null;
+  /** آخر كلمة صحيحة قبل خطأ أوقف القارئ: تهتز هزة خفيفة مرة عند كل توقف. */
+  shakingWord?: { verseKey: string; position: number } | null;
   revealedWords: Map<string, number>;
   /** حالات تغذية AI الراجعة ("verseKey:position") — لون/خط سفلي فقط. */
   wordStates?: ReadonlyMap<string, WordFeedbackState>;
@@ -286,15 +288,18 @@ function MushafPage({
                     && saying.verseKey === w.verseKey && saying.position === w.position
                     && (recitation.hideMode === "progressive_reveal" || recitation.hideMode === "visible_review");
 
+                  const isShaking = w.type === 0 && recitation?.shakingWord?.verseKey === w.verseKey
+                    && recitation.shakingWord.position === w.position;
+
                   // كلمة فرغ منها القارئ للتو: يبلغ اللون آخرها ثم يهدأ، بدل أن تقفز إلى لونها الأخير.
-                  const isLeaving = !isSaying && w.type === 0 && opacity > 0 && (feedback === "CORRECT" || feedback === "HEARD_PENDING")
+                  const isLeaving = !isSaying && !isShaking && w.type === 0 && opacity > 0 && (feedback === "CORRECT" || feedback === "HEARD_PENDING")
                     && saidTrail.has(`${w.verseKey}:${w.position}`);
 
                   return (
                     <Fragment key={i}>
                       {i > 0 && <span style={{ fontSize: `${QCF_WORD_GAP}em` }}> </span>}
                       <span
-                        className={w.type === 1 ? "tby-ayah-marker" : undefined}
+                        className={w.type === 1 ? "tby-ayah-marker" : isShaking ? "tby-stop-shake" : undefined}
                         data-verse={w.verseKey}
                         data-pos={w.position}
                         data-type={w.type}

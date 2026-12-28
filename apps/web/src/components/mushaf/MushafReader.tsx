@@ -26,6 +26,7 @@ import { getGeneralRecitationFollowTarget } from "@/lib/mushaf/recitationPageFol
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { createFrameScheduler } from "@/lib/mushaf/frame-scheduler";
 import { ensurePageFont, retainPageFonts } from "@/lib/mushaf/fonts";
+import { shakingWord } from "@/lib/mushaf/stop-shake";
 import { useZoomPan } from "@/lib/mushaf/useZoomPan";
 import { useAudioPlayer, loadLastListen } from "@/lib/mushaf/useAudioPlayer";
 import { RecitationCuePlayer, getRecitationCuesEnabled, setRecitationCuesEnabled } from "@/lib/mushaf/recitation-cues";
@@ -310,6 +311,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     revealedWords: Map<string, number>;
     currentWord: CanonicalQuranWord | null;
     sayingWord?: { verseKey: string; position: number; part: number; wrong?: boolean } | null;
+    shakingWord?: { verseKey: string; position: number } | null;
     wordStates: ReadonlyMap<string, WordFeedbackState>;
   }>({ revealedWords: new Map(), currentWord: null, wordStates: new Map() });
   // محرك حالات الكلمات/الأخطاء فوق الـ matcher؛ كلاهما يعيش خارج React state.
@@ -481,6 +483,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       currentVerseKey: rec.currentVerseKey,
       currentWord: aiReveal ? liveReveal.currentWord : null,
       sayingWord: aiReveal ? liveReveal.sayingWord : null,
+      shakingWord: aiReveal ? liveReveal.shakingWord : null,
       revealedWords: aiReveal ? liveReveal.revealedWords : rec.revealedWords,
       wordStates: aiReveal ? liveReveal.wordStates : undefined,
     };
@@ -996,7 +999,11 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       : !sessionHiddenRef.current && judged?.reading ? judged.reading : current;
     const saying = judged?.saying;
     const sayingWord = saying ? { verseKey: saying.word.verseKey, position: saying.word.position, part: saying.part, wrong: saying.wrong } : null;
-    setLiveReveal({ revealedWords, currentWord, sayingWord, wordStates });
+    const engine = engineRef.current;
+    const shaking = engine && matcher
+      ? shakingWord(engine.strictHoldAt, (index) => matcher.wordAt(index), (index) => engine.stateAt(index))
+      : null;
+    setLiveReveal({ revealedWords, currentWord, sayingWord, shakingWord: shaking, wordStates });
   }, []);
 
   /**
