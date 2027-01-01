@@ -1969,6 +1969,9 @@
 .tby-reader[data-number-below="true"] .tby-page-footer { visibility: hidden; }
 .tby-reader:has(.tby-session-bar) .tby-strip-page, .tby-reader:has(.tby-audio-dock) .tby-strip-page { display: none; }
 .tby-page-margin > span { overflow: hidden; text-overflow: ellipsis; line-height: 28px; }
+/* الحركات فوق الأسماء تحتاج متسعاً أكثر من أواخر الحروف: السطر أخفض بأربعة بكسلات. */
+.tby-page-margin--top > span { height: 28px; line-height: 36px; }
+.tby-reader:not([data-fit="fill"]) .tby-page-margin--top > span { position: relative; top: 3px; }
 
 .tby-reader[data-fit="fill"] { --mushaf-radius: 0; background: var(--mushaf-paper); }
 .tby-reader[data-fit="fill"] .tby-page-frame-rule,
