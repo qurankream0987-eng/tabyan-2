@@ -15,7 +15,11 @@ async function buildAll() {
   await rm(distDir, { recursive: true, force: true });
 
   await esbuild({
-    entryPoints: [path.resolve(artifactDir, "src/index.ts")],
+    entryPoints: {
+      index: path.resolve(artifactDir, "src/index.ts"),
+      // A thread of the recognition pool, started from its own file.
+      recognitionWorker: path.resolve(artifactDir, "src/recitation-providers/zipformer/recognitionWorker.ts"),
+    },
     platform: "node",
     bundle: true,
     format: "esm",

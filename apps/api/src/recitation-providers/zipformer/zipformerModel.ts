@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { availableParallelism } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { InferenceSession, Tensor } from "onnxruntime-node";
@@ -66,7 +65,6 @@ export interface PhonemeRecognizer {
 export class ZipformerModel implements PhonemeRecognizer {
   private running = 0;
   private readonly waiting: Array<() => void> = [];
-  private readonly maxConcurrent = Math.max(1, availableParallelism());
 
   private constructor(
     private readonly ort: typeof import("onnxruntime-node"),
@@ -97,7 +95,7 @@ export class ZipformerModel implements PhonemeRecognizer {
       (x, states) => this.run(x, states),
       this.initialStates(),
       this.quran,
-      () => this.running < Math.max(1, this.maxConcurrent - 1),
+      () => this.running === 0,
     );
   }
 
@@ -115,7 +113,8 @@ export class ZipformerModel implements PhonemeRecognizer {
   }
 
   private async run(features: Float32Array, states: Record<string, Tensor>) {
-    if (this.running >= this.maxConcurrent) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    // onnxruntime-node holds this thread while it runs: one at a time, in the order asked.
+    if (this.running) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.running += 1;
     try {
       const outputs = await this.session.run({ ...states, x: new this.ort.Tensor("float32", features, [1, CHUNK_FRAMES, MEL_BINS]) });

@@ -13,9 +13,7 @@ import { decodeAudioFrame, MAX_BASE64_AUDIO_CHARS } from "./recitationAudioFrame
 import { isRecitationAudioCodec, RECITATION_AUDIO_CODECS, type RecitationAudioCodec } from "@workspace/tabyan-domain/recitation-audio-codec";
 import { sharedTilawiModel } from "../recitation-providers/tilawi/tilawiModel";
 import { ZIPFORMER_INPUT_SAMPLE_RATE_HZ } from "../recitation-providers/zipformer/ZipformerStreamingProvider";
-import { createZipformerProvider } from "../recitation-providers/zipformer/createZipformerProvider";
-import { secondListenerEnabled, sharedTilawa } from "../recitation-providers/zipformer/tilawaListener";
-import { sharedZipformerModel } from "../recitation-providers/zipformer/zipformerModel";
+import { PooledZipformerProvider, recognitionPool } from "../recitation-providers/zipformer/recognitionPool";
 import { NabrQrcSpeechProvider } from "../recitation-providers/NabrQrcSpeechProvider";
 import { NabrQrcOneShotTestGate } from "../recitation-providers/nabr-qrc-one-shot-test";
 import { qrcIntervalSummary } from "../recitation-providers/nabr-qrc-diagnostics";
@@ -148,19 +146,13 @@ function isSafeBase64Audio(value: unknown): value is string {
 }
 
 export function attachRecitationRealtime(server: Server) {
-  // Load the in-process model at startup so the first recitation is not delayed.
+  // Load the model at startup so the first recitation is not delayed.
   const provider = liveTranscriptionEnabled() ? selectedProvider() : null;
-  if (provider === "tilawi" || provider === "zipformer") {
-    const model: Promise<unknown> = provider === "tilawi" ? sharedTilawiModel() : sharedZipformerModel();
-    model.then(
+  if (provider === "zipformer") recognitionPool().warm();
+  if (provider === "tilawi") {
+    sharedTilawiModel().then(
       () => logger.info({ provider }, "Recitation model loaded"),
       (error: unknown) => logger.error({ err: error, provider }, "Recitation model unavailable"),
-    );
-  }
-  if (provider === "zipformer" && secondListenerEnabled()) {
-    sharedTilawa().then(
-      () => logger.info("Second listener loaded"),
-      (error: unknown) => logger.error({ err: error }, "Second listener unavailable"),
     );
   }
   const wss = new WebSocketServer({ noServer: true, maxPayload: 48 * 1024, perMessageDeflate: false });
@@ -568,7 +560,7 @@ export function attachRecitationRealtime(server: Server) {
 
     const connectZipformer = () => {
       logger.info("recitation realtime zipformer connection attempt");
-      provider = createZipformerProvider(providerEvents("zipformer"));
+      provider = new PooledZipformerProvider(providerEvents("zipformer"), recognitionPool());
       provider.connect();
     };
 
