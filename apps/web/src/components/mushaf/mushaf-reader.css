@@ -866,6 +866,8 @@
   aspect-ratio: 932 / 90;
   overflow: visible;
   background: none;
+  /* خلفية الصورة عاجية مصمتة؛ الضرب يُبقي الرسم وحده على لون الورقة. */
+  mix-blend-mode: multiply;
   isolation: isolate;
 }
 .tby-page-footer-art {
@@ -876,6 +878,8 @@
   height: 100%;
   object-fit: fill;
   pointer-events: none;
+  /* عاجي الخلفية يصير أبيض صرفاً، فلا يترك الضرب أثراً حول الرسم. */
+  filter: brightness(1.07);
 }
 .tby-page-footer > span {
   position: relative;
@@ -886,7 +890,7 @@
   padding-inline: 2px;
   border: 0;
   border-radius: 50%;
-  background: var(--hdr-ivory);
+  background: none;
   box-shadow: none;
   color: var(--hdr-green);
   font-size: 10px;
@@ -1953,7 +1957,18 @@
 }
 .tby-page-margin--top { top: 0; }
 .tby-page-margin--bottom { bottom: 0; justify-content: center; font-size: 14px; font-variant-numeric: tabular-nums; }
-.tby-page-margin > span { overflow: hidden; text-overflow: ellipsis; }
+/* الارتفاع يتسع للهمزة والمدّة فوق الحروف ولأواخرها تحت السطر؛ overflow يقصّ ما خرج عنه. */
+/* الورقة أطول من الشاشة: رقم الصفحة في الشريط الفارغ أسفلها، بدل أن يختفي تحت الحافة. */
+.tby-strip-page {
+  position: absolute; z-index: 1; inset-inline: 0; margin-inline: auto; width: max-content;
+  bottom: calc(var(--reader-bottom) - 30px);
+  color: var(--mushaf-ink); font-family: "Tabyan Surah Amiri", var(--font-amiri), serif;
+  font-size: 14px; line-height: 28px; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.tby-reader[data-number-below="true"] .tby-page-margin--bottom,
+.tby-reader[data-number-below="true"] .tby-page-footer { visibility: hidden; }
+.tby-reader:has(.tby-session-bar) .tby-strip-page, .tby-reader:has(.tby-audio-dock) .tby-strip-page { display: none; }
+.tby-page-margin > span { overflow: hidden; text-overflow: ellipsis; line-height: 28px; }
 
 .tby-reader[data-fit="fill"] { --mushaf-radius: 0; background: var(--mushaf-paper); }
 .tby-reader[data-fit="fill"] .tby-page-frame-rule,

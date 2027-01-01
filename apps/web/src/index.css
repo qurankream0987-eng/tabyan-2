@@ -1816,7 +1816,7 @@ a:focus-visible,
 }
 
 html, body, #root {
-  min-width: 320px;
+  min-width: min(320px, 100%);
   min-height: 100%;
 }
 
