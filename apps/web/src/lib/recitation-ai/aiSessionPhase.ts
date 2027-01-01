@@ -27,6 +27,7 @@ export interface AiPhaseInput {
   /** تحميل كلمات القرآن الكنسية/تهيئة المطابق قبل فتح الميكروفون */
   preparing: boolean;
   reconnecting: boolean;
+  failure?: TransportFailure | null;
   /** هل الجلسة تستعمل تبيان AI أصلاً (مزوّد مفعّل)؟ */
   aiEnabled: boolean;
 }
@@ -40,7 +41,8 @@ export function deriveAiPhase(input: AiPhaseInput): AiPhase {
   // جلسة نشطة أو موقوفة
   if (!aiEnabled) return recitation === "paused" ? "PAUSED" : "LISTENING";
   if (reconnecting) return "RECONNECTING";
-  if (transport === "failed") return "ERROR";
+  // اتصال انقطع أثناء الإيقاف لا يهم القارئ: يعود وحده عند الاستئناف.
+  if (transport === "failed" && !(recitation === "paused" && reconnectsOnResume(input.failure))) return "ERROR";
   if (recitation === "paused") return "PAUSED";
   if (transport === "stopping") return "PROCESSING";
   if (transport === "requesting_mic") return "REQUESTING_MIC";
@@ -74,14 +76,21 @@ export function presentAiPhase(phase: AiPhase): AiPhasePresentation {
 }
 
 /** فشل نقل عابر يستحق إعادة محاولة تلقائية؛ رفض الميكروفون أو الخادم لا. */
-export type TransportFailure = "mic" | "unsupported" | "server" | "transport" | "timeout";
+export type TransportFailure = "mic" | "unsupported" | "server" | "transport" | "timeout" | "replaced";
 
-export const RECONNECT_DELAYS_MS = [800, 2_500] as const;
+export const RECONNECT_DELAYS_MS = [800, 2_500, 6_000] as const;
+/** Per session, across drops. */
+export const MAX_RECONNECTS = 8;
 
 export function shouldAutoReconnect(failure: TransportFailure | null, attempts: number, recitation: RecitationPhase) {
   return recitation === "active"
     && (failure === "transport" || failure === "timeout")
     && attempts < RECONNECT_DELAYS_MS.length;
+}
+
+/** What pressing resume recovers from: a lost connection, or the recitation having moved to another window. */
+export function reconnectsOnResume(failure: TransportFailure | null | undefined) {
+  return failure === "transport" || failure === "timeout" || failure === "replaced";
 }
 
 /**
@@ -92,5 +101,7 @@ export function shouldAutoReconnect(failure: TransportFailure | null, attempts: 
 const RETRYABLE_GATEWAY_ERRORS: ReadonlySet<string> = new Set(["PROVIDER_STREAM_ERROR", "PROVIDER_CLOSED", "SESSION_IDLE"]);
 
 export function gatewayErrorFailure(code: string | null | undefined): TransportFailure {
+  // Never retried by itself: two windows would take the recitation from each other for ever.
+  if (code === "SESSION_REPLACED") return "replaced";
   return code && RETRYABLE_GATEWAY_ERRORS.has(code) ? "transport" : "server";
 }

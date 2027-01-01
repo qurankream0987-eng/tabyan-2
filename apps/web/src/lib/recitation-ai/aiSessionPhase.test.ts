@@ -15,6 +15,10 @@ describe("deriveAiPhase", () => {
     [{ transport: "listening" as const, recitation: "paused" as const }, "PAUSED"],
     [{ transport: "failed" as const }, "ERROR"],
     [{ transport: "failed" as const, reconnecting: true }, "RECONNECTING"],
+    [{ transport: "failed" as const, failure: "transport" as const, recitation: "paused" as const }, "PAUSED"],
+    [{ transport: "failed" as const, failure: "replaced" as const, recitation: "paused" as const }, "PAUSED"],
+    [{ transport: "failed" as const, failure: "replaced" as const }, "ERROR"],
+    [{ transport: "failed" as const, failure: "mic" as const, recitation: "paused" as const }, "ERROR"],
     [{ recitation: "result" as const, transport: "failed" as const }, "COMPLETED"],
   ])("%o → %s", (patch, expected) => {
     expect(deriveAiPhase({ ...base, ...patch })).toBe(expected);
@@ -35,11 +39,12 @@ describe("shouldAutoReconnect", () => {
   it("retries transient transport failures a bounded number of times", () => {
     expect(shouldAutoReconnect("transport", 0, "active")).toBe(true);
     expect(shouldAutoReconnect("timeout", 1, "active")).toBe(true);
-    expect(shouldAutoReconnect("transport", 2, "active")).toBe(false);
+    expect(shouldAutoReconnect("transport", 3, "active")).toBe(false);
   });
 
   it("never retries a denied microphone, server rejection, or paused session", () => {
     expect(shouldAutoReconnect("mic", 0, "active")).toBe(false);
+    expect(shouldAutoReconnect("replaced", 0, "active")).toBe(false);
     expect(shouldAutoReconnect("server", 0, "active")).toBe(false);
     expect(shouldAutoReconnect("transport", 0, "paused")).toBe(false);
   });
@@ -48,7 +53,7 @@ describe("shouldAutoReconnect", () => {
     expect(gatewayErrorFailure("PROVIDER_STREAM_ERROR")).toBe("transport");
     expect(gatewayErrorFailure("PROVIDER_CLOSED")).toBe("transport");
     expect(gatewayErrorFailure("SESSION_IDLE")).toBe("transport");
-    expect(gatewayErrorFailure("SESSION_REPLACED")).toBe("server");
+    expect(gatewayErrorFailure("SESSION_REPLACED")).toBe("replaced");
     expect(gatewayErrorFailure("UNAUTHORIZED")).toBe("server");
     expect(gatewayErrorFailure(undefined)).toBe("server");
   });

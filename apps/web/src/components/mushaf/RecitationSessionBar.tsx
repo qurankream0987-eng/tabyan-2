@@ -22,6 +22,8 @@ interface Props {
   busy: boolean;
   sessionError: string | null;
   qualityMessage: string | null;
+  /** عنوان الفشل إن لم يكن انقطاعًا */
+  failedLabel?: string;
   canPeek: boolean;
   educational?: { range: RecitationRange; currentAyah: number | null; onPrev: () => void; onNext: () => void } | null;
   positionLabel: string | null;
@@ -38,7 +40,7 @@ interface Props {
 }
 
 export default function RecitationSessionBar({
-  kindLabel, aiPhase, aiAvailable, elapsedSecs, busy, sessionError, qualityMessage, canPeek,
+  kindLabel, aiPhase, aiAvailable, elapsedSecs, busy, sessionError, qualityMessage, failedLabel, canPeek,
   educational, positionLabel, strictHold,
   onPeek, onEnd, onRetryAi, onOpenSettings, onClearError,
 }: Props) {
@@ -66,6 +68,7 @@ export default function RecitationSessionBar({
           <AiStatusChip
             kind="error"
             label={presentation.label}
+            failedLabel={failedLabel}
             message={sessionError ?? "تعذّر الاتصال بخدمة الاستماع. نصك ظاهر ويمكنك المتابعة أو إعادة المحاولة."}
             onRetry={aiAvailable && presentation.canRetry && !busy ? onRetryAi : null}
             onDismiss={sessionError ? onClearError : null}

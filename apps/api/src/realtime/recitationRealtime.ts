@@ -696,10 +696,10 @@ export function attachRecitationRealtime(server: Server) {
               closeGatewaySocket("session_expired_before_provider_connect");
               return;
             }
-            // A reconnect for the same session replaces the previous socket,
-            // which may be half-open and not yet caught by the heartbeat.
+            // The newest socket replaces the previous one, which may be half-open and not yet
+            // caught by the heartbeat, or a session left paused in another window.
             const replace = () => {
-              clientError(ws, "SESSION_REPLACED", "فُتح اتصال تسميع أحدث لهذه الجلسة");
+              clientError(ws, "SESSION_REPLACED", "فُتح التسميع في نافذة أخرى أو جهاز آخر، فتوقف هنا. متابعته هنا توقفه هناك.");
               closeAll("replaced_by_reconnect");
               closeGatewaySocket("replaced_by_reconnect");
             };

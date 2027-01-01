@@ -58,7 +58,7 @@ import { RollingSamples } from "@/lib/recitation-ai/latencyTelemetry";
 import type { RecitationStateEngine, RecitationSummary } from "@/lib/recitation-ai/recitationStateEngine";
 import { ConfirmedTabyanEventProjector } from "@/lib/recitation-ai/confirmedTabyanEventBridge";
 import { loadRecitationAiOptions, saveRecitationAiOptions, type RecitationAiOptions } from "@/lib/recitation-ai/recitationPreferences";
-import { deriveAiPhase, RECONNECT_DELAYS_MS, shouldAutoReconnect } from "@/lib/recitation-ai/aiSessionPhase";
+import { deriveAiPhase, MAX_RECONNECTS, RECONNECT_DELAYS_MS, reconnectsOnResume, shouldAutoReconnect } from "@/lib/recitation-ai/aiSessionPhase";
 import { AUDIO_QUALITY_MESSAGES } from "@/lib/recitation-ai/audioQuality";
 import RecitationSessionSettingsSheet from "./RecitationSessionSettingsSheet";
 import MistakePopover, { type MistakePopoverData } from "./MistakePopover";
@@ -339,6 +339,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   const reconnectAttemptsRef = useRef(0);
   const strictHoldRef = useRef(false);
   const reconnectCountRef = useRef(0);
+  const reconnectPhaseRef = useRef(rec.phase);
   const devtools = useMemo(aiDevtoolsEnabled, []);
   const [popover, setPopover] = useState<MistakePopoverData | null>(null);
   // ── الحفظ (Part 22–23): تفضيل محفوظ + حالة الجلسة الجارية (قابلة للتبديل حياً) ──
@@ -1564,7 +1565,10 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   // فيُستأنف التتبع من الموضع الملتزم نفسه. رفض الميكروفون/الخادم لا يُعاد.
   // `reconnecting` ليس من الاعتماديات: setReconnecting(true) كان يعيد تشغيل
   // التأثير فيلغي مؤقّته ويستهلك محاولة، وعند بلوغ الحد يبقى «يعيد الاتصال» عالقاً.
+  // ما انقطع أثناء الإيقاف يعود فور الاستئناف، فهو طلب من القارئ لا محاولة تلقائية.
   useEffect(() => {
+    const resumed = reconnectPhaseRef.current === "paused" && rec.phase === "active";
+    reconnectPhaseRef.current = rec.phase;
     if (live.state === "listening") {
       setReconnecting(false);
       reconnectAttemptsRef.current = 0;
@@ -1575,8 +1579,14 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       if (live.state === "idle" || !rec.sessionId) setReconnecting(false);
       return;
     }
+    if (resumed && reconnectsOnResume(live.failure) && live.diagnostics.audioSource !== "audio-file") {
+      reconnectAttemptsRef.current = 0;
+      setReconnecting(true);
+      void live.start(rec.sessionId);
+      return;
+    }
     if (
-      reconnectCountRef.current >= 3 // Total cap per logical session, not just a retry burst.
+      reconnectCountRef.current >= MAX_RECONNECTS // Total cap per logical session, not just a retry burst.
       // Audio-file QA is opt-in and must not silently switch back to the mic.
       || live.diagnostics.audioSource === "audio-file"
       || !shouldAutoReconnect(live.failure, reconnectAttemptsRef.current, rec.phase)
@@ -1622,10 +1632,11 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     transport: live.state,
     preparing: aiPreparing || startingRecitation,
     reconnecting,
+    failure: live.failure,
     aiEnabled: aiCanaryAvailable,
   });
   const liveQualityMessage = aiPhase !== "LISTENING"
-    ? null
+    ? aiPhase === "PAUSED" && live.state === "failed" && live.failure === "replaced" ? live.error : null
     : live.microphoneLost
       ? "توقف الميكروفون، وتجري إعادته — تأكد أنه غير مستخدم في تطبيق آخر"
     : live.audioQuality.issue
@@ -2407,6 +2418,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
           busy={rec.busy}
           sessionError={rec.sessionError ?? (aiPhase === "ERROR" ? live.error : null)}
           qualityMessage={liveQualityMessage}
+          failedLabel={live.failure === "replaced" && !rec.sessionError ? "مفتوح في نافذة أخرى" : undefined}
           canPeek={aiPeekAvailable || (!aiRevealActive && rec.hideMode === "progressive_reveal")}
           educational={rec.mode === "educational" && !aiRevealActive ? {
             range: rec.range,

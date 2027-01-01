@@ -3,13 +3,14 @@ export class RecitationSessionLeases {
   private readonly owners = new Map<string, { sessionId: string; owner: symbol; replace?: () => void }>();
 
   /**
-   * `replace` lets a later socket for the same session take the lease over,
-   * so a reconnect is not blocked by a stale, possibly half-open socket.
+   * `replace` lets a later socket of the same student take the lease over: a reconnect is
+   * not blocked by a stale, possibly half-open socket, nor a new session by one left paused
+   * in another window.
    */
   acquire(studentId: string, sessionId: string, owner: symbol, replace?: () => void): boolean {
     const current = this.owners.get(studentId);
     if (current) {
-      if (current.sessionId !== sessionId || !current.replace) return false;
+      if (!current.replace) return false;
       current.replace();
       // The replaced owner normally releases itself; never keep two owners.
       if (this.owners.get(studentId)?.owner === current.owner) this.owners.delete(studentId);
