@@ -61,6 +61,30 @@ describe("recitation mistakes", () => {
     expect(goneBack.summary.correctedWords).toBe(1);
   });
 
+  it("two words read from further on stop the reader, also when the recognizer dropped the one before them", () => {
+    const fatiha = ayahWords(1, 2);
+    const [, day, deen] = ayahWords(1, 4);
+    const matcher = new NativeQuranLiveMatcher(range(1, 2, 7));
+    const say = (words: string[]) => words.map((word) => matcher.feed(word, `w${word}${Math.random()}`, true, [0.95]));
+    say(fatiha);
+    const heard = say([day, deen]);
+    expect(heard.map((match) => match.stopped)).toEqual([false, true]);
+    expect(heard[1].changedWordStates).toContainEqual({ key: "1:3:1", state: "CONFIRMED_ERROR" });
+    const back = say([...ayahWords(1, 3), ...ayahWords(1, 4)]);
+    expect(back[0].wordFeedback.get("1:3:1")).toBe("corrected");
+    expect(back[back.length - 1].stopped).toBe(false);
+    expect(matcher.finish().confirmedMistakes).toBe(1);
+  });
+
+  it("one word from further on, or two heard unsurely, stop nobody", () => {
+    const [, day, deen] = ayahWords(1, 4);
+    for (const [words, confidence] of [[[day], 0.99], [[day, deen], 0.6]] as const) {
+      const matcher = new NativeQuranLiveMatcher(range(1, 2, 7));
+      for (const word of ayahWords(1, 2)) matcher.feed(word, word, true, [0.95]);
+      for (const word of words) expect(matcher.feed(word, `x${word}`, true, [confidence]).stopped).toBe(false);
+    }
+  });
+
   it("an ayah from elsewhere read in place of the expected one stops the reader there", () => {
     const foreign = ayah(2, 255).split(" ").slice(0, 10).join(" ");
     const { flagged, summary } = recite(range(67, 1, 6), [ayah(67, 1), foreign, ayah(67, 3), ayah(67, 4), ayah(67, 5)]);

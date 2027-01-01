@@ -215,6 +215,13 @@ const BASMALA = ["بسم", "الله", "الرحمان", "الرحيم"].map(spe
 const AGAIN_WORDS = 40;
 const AGAIN_AHEAD_WORDS = 6;
 
+/**
+ * Words left out show in two words in a row read from a little further on. The recognizer often
+ * drops one of three, so waiting for a third would let the mistake pass.
+ */
+const LEAP_WORDS = 12;
+const LEAP_LETTERS = 6;
+
 /** Words listed behind and ahead of the reader: more than the page he is on and any ayah shown to him. */
 const SHOWN_BEHIND = 400;
 const SHOWN_AHEAD = 200;
@@ -240,6 +247,8 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
    * is not the one due but was read shortly before; the next word tells whether he went back.
    */
   private back: { said: string[]; confidences: number[]; next?: number } | null = null;
+  /** The words that may follow the only one heard since the last taken, when it is ahead of the word due; none once another was heard. */
+  private leap: { due: number; next: number[] } | null = null;
   /** Words of the basmala said before the surah due next. */
   private basmala = 0;
   private readonly confirmedIndices = new Set<number>();
@@ -290,6 +299,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     this.engine.setStart(this.matcher.committedIndex());
     this.confirmedIndices.clear();
     this.back = null;
+    this.leap = null;
     this.basmala = 0;
     this.early.clear();
     this.saying = null;
@@ -460,7 +470,11 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       ? this.stepParts(tokens, parts, itemId, wordConfidences, context)
       : [this.step(text, itemId, isFinal, wordConfidences, context)];
     const whole = parts && judged ? tokens.filter((_, at) => parts[at] >= 1).join(" ") : text;
-    if (isFinal) this.goOn(whole, itemId, committedBefore, steps, context);
+    if (isFinal) {
+      this.goOn(whole, itemId, committedBefore, steps, context);
+      const left = this.leftOut(tokens, committedBefore, steps[steps.length - 1].live, wordConfidences, context);
+      if (left) steps.push(left);
+    }
     const live = steps[steps.length - 1].live;
     const changed = new Set(steps.flatMap((step) => step.changed));
     const committed = this.matcher.committedIndex();
@@ -577,6 +591,60 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     const update = this.engine.apply(live, context);
     if (update.rewindTo === null) this.matcher.advanceTo(index + 1);
     return { live, changed: update.changed };
+  }
+
+  /**
+   * The word due and some after it were left out, and two in a row from there on read: he stops on it.
+   * Only when nothing else was heard before the two: after another word, the usual judgement knows better.
+   */
+  private leftOut(tokens: string[], committedBefore: number, last: LiveMatch<W>, confidences?: number[], context?: TranscriptContext): { live: LiveMatch<W>; changed: number[] } | null {
+    const due = this.matcher.committedIndex();
+    // Right after a correction he may have read on from the same word further on («صنوان وغير صنوان»).
+    if (this.engine.strictHoldAt !== null || due !== committedBefore || this.engine.stateAt(due - 1) === "CORRECTED") { this.leap = null; return null; }
+    const words = tokens.filter(Boolean);
+    const sure = context?.audioReliable !== false && context?.confirmationEligible !== false;
+    for (let at = 0; at < words.length; at += 1) {
+      const said = spellingSkeleton(normalizeQuranText(words[at]));
+      const waiting = this.leap?.due === due ? this.leap.next : null;
+      this.leap = { due, next: [] };
+      if (!said || !sure || (confidences?.[at] ?? 1) < SUBSTITUTION_CONFIDENCE || (context?.wordParts?.[at] ?? 1) < 1) return null;
+      if (waiting) {
+        const second = waiting.find((index) => this.skeletonAt(index) === said);
+        if (second === undefined || this.skeletonAt(second - 1)!.length + said.length < LEAP_LETTERS || this.readBehind(second - 1, due)) return null;
+        return this.stopBefore(due, second, last, context);
+      }
+      if (said === this.skeletonAt(due) || said === this.skeletonAt(due + 1)) return null;
+      for (let index = due + 2; index < due + LEAP_WORDS; index += 1) if (this.skeletonAt(index) === said) this.leap.next.push(index + 1);
+    }
+    return null;
+  }
+
+  /** Stops the reader on `due`, left out with those after it before the two words up to `second`. */
+  private stopBefore(due: number, second: number, last: LiveMatch<W>, context?: TranscriptContext) {
+    const live: LiveMatch<W> = {
+      ...last,
+      committedIndex: second + 1,
+      provisionalIndex: -1,
+      committedOps: [
+        ...Array.from({ length: second - 1 - due }, (_, i) => ({ kind: "skip" as const, index: due + i })),
+        ...[second - 1, second].map((index) => ({ kind: "match" as const, index, heard: this.matcher.wordAt(index)!.normalizedText, cost: 0, confidence: 1 })),
+      ],
+      revisitOps: [],
+      confidence: 1,
+      stable: true,
+      mode: "tracking",
+    };
+    const update = this.engine.apply(live, context);
+    if (update.rewindTo !== null) this.matcher.rewindTo(update.rewindTo);
+    else this.matcher.advanceTo(second + 1);
+    return { live, changed: update.changed };
+  }
+
+  /** Whether the two words from `index` were also read shortly before: then he went back to those. */
+  private readBehind(index: number, due: number) {
+    const [first, second] = [this.skeletonAt(index), this.skeletonAt(index + 1)];
+    for (let at = Math.max(0, due - AGAIN_WORDS); at + 1 < due; at += 1) if (this.skeletonAt(at) === first && this.skeletonAt(at + 1) === second) return true;
+    return false;
   }
 
   /**
