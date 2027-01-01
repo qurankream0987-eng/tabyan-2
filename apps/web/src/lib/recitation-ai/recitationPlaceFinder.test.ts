@@ -248,3 +248,39 @@ it("the search index and the page words number words alike", () => {
     expect(stored.words.map((word) => `${word.verseKey}:${word.position}`)).toEqual(words.filter((word) => word.page === page).map((word) => `${word.verseKey}:${word.position}`));
   }
 });
+
+describe("knowing the surah sooner", () => {
+  /** Al-Fatiha read to its end, with its last word still the one before `next`. */
+  const afterFatiha = () => {
+    const finder = new RecitationPlaceFinder(index);
+    const fatiha = surahWords(1);
+    fatiha.forEach((word, i) => finder.hear(word.normalizedText, { next: word, atEnd: false, placed: i, visiblePage: 1 }));
+    const next = words.find((word) => word.surah === 2)!;
+    return { finder, place: { next, atEnd: false, placed: fatiha.length, visiblePage: 1 } };
+  };
+
+  it("needs one word only when no other surah opens with it", () => {
+    const { finder, place } = afterFatiha();
+    expect(finder.hear("والعصر", place)?.verseKey).toBe("103:1");
+    for (const shared of ["قل", "اذا", "الحمد", "انا", "الرحمان"]) expect([shared, afterFatiha().finder.hear(shared, place)]).toEqual([shared, null]);
+  });
+
+  it("opens the page from a partial transcript and remembers nothing of it", () => {
+    const { finder, place } = afterFatiha();
+    const page = words.find((word) => word.surah === 103)!.page;
+    expect(finder.foresee("والعصر ان", place)).toBe(page);
+    expect(finder.foresee("والعصر ان", place)).toBe(page);
+    expect(finder.foresee("وا", place)).toBeNull();
+    expect(finder.hear("والعصر", place)?.verseKey).toBe("103:1");
+  });
+
+  it("foresees nothing in the middle of a surah", () => {
+    const finder = new RecitationPlaceFinder(index);
+    const at = words.findIndex((word) => word.verseKey === "2:100");
+    for (let i = at; i < at + 20; i += 1) {
+      const place = { next: words[i], atEnd: false, placed: i - at, visiblePage: words[i].page };
+      expect(finder.foresee("والعصر ان الانسان لفي", place)).toBeNull();
+      finder.hear(words[i].normalizedText, place);
+    }
+  });
+});

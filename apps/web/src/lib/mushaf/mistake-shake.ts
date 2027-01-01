@@ -13,8 +13,8 @@ interface Final {
   wordParts?: readonly number[];
   /** The words are taken, or wait to be, as a return to earlier ones. */
   repeated?: boolean;
-  /** Nothing was read yet: he may be beginning elsewhere on the page. */
-  beginning?: boolean;
+  /** `verseKey:position` of the words the judge found to be mistakes at this transcript. */
+  mistakes: readonly string[];
   at: number;
 }
 
@@ -25,54 +25,54 @@ export interface MistakeShake {
   times: number;
 }
 
-/** Words before the place that a reader goes back to, and after it that he may be heard ahead with. */
+/** Words before the place that a reader goes back to. */
 const BEHIND = 40;
+/** And after it, that he goes on with. */
+const AHEAD = 12;
 /** Said wrong again and again, the place does not tremble without rest. */
 const REST_MS = 1200;
-/** The judge often stops the reader some words after the wrong one, whose place has shaken by then. */
-const SAME_MISTAKE_MS = 6000;
 const SURE = 0.86;
-/** Said before a surah, or after the one before it, and no mistake on its first word. */
-const BETWEEN = new Set("امين صدق الله العظيم اعوذ بالله من الشيطان الرجيم بسم الرحمن الرحيم".split(" ").map(spellingSkeleton));
+
+/** The word right after another, in the same ayah. */
+export function follows(key: string, next: string) {
+  const at = key.lastIndexOf(":") + 1;
+  return next.startsWith(key.slice(0, at)) && Number(next.slice(at)) === Number(key.slice(at)) + 1;
+}
 
 /**
- * Which place shakes, and when: the place of the word due, as soon as another word is heard there.
- * Only a cue. The judge, which waits for more words before it counts a mistake, is not touched.
+ * Which place shakes, and when. Only the judge says what is a mistake: its place shakes as soon as
+ * it does, the same word that turns red and is written in the report. Stopped there, the reader who
+ * says yet another word shakes it again; one who reads on, or goes back, does not.
  */
 export class MistakeShaker {
-  private hold: number | null = null;
-  private committed = -1;
-  private last: { index: number; at: number } | null = null;
+  private last: { key: string; at: number } | null = null;
   private times = 0;
 
   constructor(private readonly isQuranWord: (word: string) => boolean) {}
 
   /** Another place, or a new session. */
   reset() {
-    this.hold = null;
-    this.committed = -1;
     this.last = null;
   }
 
   /** Takes a final transcript once the judge has; returns the place that shakes now, if any. */
   hear(final: Final, judge: Judge): MistakeShake | null {
     const hold = judge.engine.strictHoldAt;
-    const committed = judge.matcher.committedIndex();
-    const stopped = hold !== null && hold !== this.hold;
-    const moved = committed !== this.committed;
-    this.hold = hold;
-    this.committed = committed;
-    const index = hold ?? committed;
-    const word = judge.matcher.wordAt(index);
-    if (!word) return null;
-    const since = this.last?.index === index ? final.at - this.last.at : Infinity;
-    if (stopped ? since < SAME_MISTAKE_MS : since < REST_MS || (hold === null && (moved || final.beginning)) || !this.wrong(final, index, judge)) return null;
-    this.last = { index, at: final.at };
+    const word = hold === null ? null : judge.matcher.wordAt(hold);
+    const held = word ? `${word.verseKey}:${word.position}` : null;
+    // He may already have read on past it, all in one breath: it is a mistake all the same.
+    const made = held && final.mistakes.includes(held) ? held : final.mistakes[0];
+    const key = made ?? held;
+    // What the judge missed right after a wrong word is that same mistake, whose place has shaken.
+    if (!key || (key !== held && this.last && follows(this.last.key, key))) return null;
+    if (!made && (final.at - (this.last?.key === key ? this.last.at : -Infinity) < REST_MS || !this.wrong(final, hold!, judge))) return null;
+    this.last = { key, at: final.at };
     this.times += 1;
-    return { verseKey: word.verseKey, position: word.position, times: this.times };
+    const split = key.lastIndexOf(":");
+    return { verseKey: key.slice(0, split), position: Number(key.slice(split + 1)), times: this.times };
   }
 
-  /** The last word heard is surely another one: not the word due misheard, nor one read before. */
+  /** The last word heard is surely another one: not the word due misheard, one read before, or one that follows. */
   private wrong(final: Final, index: number, { matcher }: Judge) {
     if (final.repeated) return false;
     const heard = final.text.split(" ").filter(Boolean);
@@ -81,14 +81,13 @@ export class MistakeShaker {
     const said = spellingSkeleton(last);
     if (said.length < 2) return false;
     const place = matcher.wordAt(index)!;
-    if (place.position === 1 && place.verseKey.endsWith(":1") && BETWEEN.has(said)) return false;
     const due = spellingSkeleton(place.normalizedText);
     if (said === due) return (final.wordParts?.[heard.length - 1] ?? 1) < 1;
     if (heard.some((other) => spellingSkeleton(normalizeQuranText(other)) === due)) return false;
     if (nearlySame(said, due) || due.includes(said) || said.includes(due)) return false;
-    for (let i = index - 1; i >= 0 && i >= index - BEHIND; i -= 1) {
+    for (let i = Math.max(0, index - BEHIND); i <= index + AHEAD; i += 1) {
       const word = matcher.wordAt(i);
-      if (word && spellingSkeleton(word.normalizedText) === said) return false;
+      if (word && nearlySame(spellingSkeleton(word.normalizedText), said)) return false;
     }
     return true;
   }

@@ -1,30 +1,23 @@
 /**
- * RecitationResultSheet — ملخص الجلسة (Part 46) فوق المصحف دون مغادرة القارئ.
+ * RecitationResultSheet — نهاية الجلسة فوق المصحف دون مغادرة القارئ.
  *
- * يعرض: المدة · الآيات · الكلمات · الأخطاء · المصحَّحة · التلميحات · الدقة ·
- * أضعف المواضع · اقتراح المراجعة. التقييم شفاف: طريقة حساب الدقة مكتوبة،
- * والانحرافات غير المؤكدة لا تُحتسب أخطاء. بلا مؤثرات احتفالية.
+ * يكتب الأخطاء المؤكدة وحدها، ومواضعها من نص المصحف. ما شكّ فيه المتعرّف يُذكر عدده فقط،
+ * ولا نسبة دقة ولا ثناء: أخطاء الحرف والحركة قد تفوته، والورقة تقول ذلك.
  */
 import type { ReactNode } from "react";
 import Icon from "@/components/app/Icon";
 import { toArabicNum, type SessionMode } from "@/lib/recitation-types";
 import { SURAHS } from "@/lib/quran-data";
 import type { SessionResult } from "@/lib/mushaf/useRecitationSession";
-import type { RecitationSummary } from "@/lib/recitation-ai/recitationStateEngine";
+import type { SessionReport } from "@/lib/recitation-ai/sureMistakes";
 import ReaderSheet from "./ReaderSheet";
-
-export interface WeakAyah {
-  verseKey: string;
-  confirmed: number;
-  corrected: number;
-  peeks: number;
-}
 
 interface Props {
   result: SessionResult;
-  /** ملخص Tabyan AI المحلي للجلسة، إن كان التتبع الحي فعّالاً. */
-  aiSummary?: RecitationSummary | null;
-  weakest?: WeakAyah[];
+  /** ما ثبت في الجلسة، إن كان تتبع تبيان AI فعّالاً. */
+  report?: SessionReport | null;
+  /** فتح صفحة الآية */
+  onOpenAyah?: (verseKey: string) => void;
   /** عنوان وضع الجلسة الفعلي (تلاوة/حفظ/اختبار/متابعة) إن اختلف عن نوع الخادم */
   kindLabel?: string;
   /** رسالة أعلى الملخص (مثل حالة تسليم واجب التسميع للمعلم). */
@@ -45,26 +38,64 @@ function ayahLabel(verseKey: string) {
   return `${SURAHS[surah - 1]?.name ?? ""} ${toArabicNum(ayah)}`;
 }
 
-/** اقتراح مراجعة حتمي من نتيجة الجلسة نفسها — لا تقدير ولا نموذج. */
-export function reviewSuggestion(summary: RecitationSummary | null | undefined, weakest: WeakAyah[]): string | null {
-  if (!summary || summary.wordsHeard === 0) return null;
-  if (weakest.length) {
-    const names = weakest.slice(0, 2).map((entry) => ayahLabel(entry.verseKey)).join(" و");
-    return `أعد تلاوة ${names} ثلاث مرات مع النظر، ثم سمّعها غيباً.`;
-  }
-  if (summary.accuracyPercent !== null && summary.accuracyPercent >= 95) {
-    return "تلاوة متقنة لهذا المقطع — راجعه غيباً بعد يوم لتثبيته.";
-  }
-  return "تابع التلاوة من الموضع نفسه في جلستك القادمة.";
+/** «كلمة واحدة»، «كلمتان»، «٥ كلمات»، «١٢ كلمة». */
+function counted(n: number, one: string, two: string, few: string, many: string) {
+  if (n === 1) return one;
+  if (n === 2) return two;
+  const tail = n % 100;
+  return `${toArabicNum(n)} ${tail >= 3 && tail <= 10 ? few : many}`;
+}
+
+function Report({ report, onOpenAyah }: { report: SessionReport; onOpenAyah?: (verseKey: string) => void }) {
+  const { words, ayahs, mistakes, unsure, peeks } = report;
+  return (
+    <section className="space-y-3" aria-label="تقرير الجلسة">
+      <p className="font-readex text-sm text-center">
+        {`سمعنا ${counted(words, "كلمة واحدة", "كلمتين", "كلمات", "كلمة")} من ${counted(ayahs, "آية واحدة", "آيتين", "آيات", "آية")}`}
+        {peeks > 0 && `، مع ${counted(peeks, "تلميح واحد", "تلميحين", "تلميحات", "تلميحًا")}`}
+      </p>
+      {mistakes.length === 0 ? (
+        <p className="tby-sheet-card px-4 py-4 font-readex text-sm font-bold text-center">لم نسجّل خطأ مؤكدًا</p>
+      ) : (
+        <div>
+          <h3 className="font-readex text-sm font-bold mb-2" style={{ color: "var(--mushaf-primary)" }}>
+            {counted(mistakes.length, "خطأ واحد مؤكد", "خطآن مؤكدان", "أخطاء مؤكدة", "خطأ مؤكدًا")}
+          </h3>
+          <ul className="space-y-2">
+            {mistakes.map((mistake, i) => (
+              <li key={`${mistake.verseKey}:${mistake.position}:${i}`}>
+                <button
+                  type="button"
+                  onClick={() => onOpenAyah?.(mistake.verseKey)}
+                  className="tby-sheet-card w-full min-h-14 px-4 py-2.5 flex items-center gap-3 text-right"
+                >
+                  <span className="font-amiri text-2xl font-bold shrink-0" dir="rtl">{mistake.text.replace(/[\u06D6-\u06DB]/g, "").trim()}</span>
+                  <span className="flex-1 min-w-0 font-readex text-[13px] leading-relaxed">
+                    {mistake.kind === "missing" ? "لم تُقرأ في موضعها" : "قُرئت مكانها كلمة أخرى"}
+                    {mistake.corrected && "، ثم صحّحتها"}
+                    <span className="tby-sheet-muted block text-[12px]">{ayahLabel(mistake.verseKey)}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {unsure > 0 && (
+        <p className="font-readex text-[13px] leading-relaxed text-center">
+          {counted(unsure, "وموضع واحد لم نتأكد منه", "وموضعان لم نتأكد منهما", "مواضع لم نتأكد منها", "موضعًا لم نتأكد منه")}، فلم نكتبه خطأ.
+        </p>
+      )}
+      <p className="tby-sheet-muted font-readex text-[12px] leading-relaxed text-center">
+        قد يفوتنا خطأ في حرف أو حركة، فلا يغني هذا عن العرض على معلّم.
+      </p>
+    </section>
+  );
 }
 
 export default function RecitationResultSheet({
-  result, aiSummary, weakest = [], kindLabel, notice, onOpenHistory, onClose, onRepeat,
+  result, report, onOpenAyah, kindLabel, notice, onOpenHistory, onClose, onRepeat,
 }: Props) {
-  // The session summary (counts, accuracy, weakest places) is switched off: the automatic
-  // counts were not reliable enough to show the reader. Only the end of the session and the
-  // assignment hand-in state remain.
-  void aiSummary; void weakest;
   const { surahName, mode } = result;
 
   return (
@@ -93,6 +124,7 @@ export default function RecitationResultSheet({
       )}
     >
       {notice}
+      {report && report.words > 0 && <Report report={report} onOpenAyah={onOpenAyah} />}
 
       {onOpenHistory && (
         <button

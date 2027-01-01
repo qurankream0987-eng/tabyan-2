@@ -22,6 +22,8 @@ const PLACED_WORDS = 3;
 const NEAR_WORDS = 40;
 /** A surah is over, or a basmala was said: this many words that open one surah only are enough. */
 const OPENING_RUN = 2;
+/** One word is, when no other surah opens with it or with one like it, and it is this long («كهيعص», «والعصر»). */
+const ONE_WORD_LETTERS = 4;
 /** And this many words are waited for before they are judged as the surah printed next. */
 const MAX_OPENING = 8;
 /** Or this many, while they are still words that open a surah. */
@@ -78,6 +80,17 @@ class LetterFit {
     this.heard = 0;
     this.begun.fill(0);
     for (let j = 0; j < this.row.length; j += 1) this.row[j] = this.anywhere ? 0 : -j * LETTER_ERROR;
+  }
+
+  copy() {
+    const { score, from, end, heard } = this;
+    return { score, from, end, heard, row: this.row.slice(), begun: this.begun.slice() };
+  }
+
+  put({ row, begun, ...rest }: ReturnType<LetterFit["copy"]>) {
+    Object.assign(this, rest);
+    this.row.set(row);
+    this.begun.set(begun);
   }
 
   hear(letters: string) {
@@ -141,6 +154,8 @@ export class RecitationPlaceFinder {
   private expected: number | null = null;
   /** The surah before was read here, so words that do not open the next one may open another. */
   private afterSurah = false;
+  /** A surah was read to its end, or the basmala said: what opens now is a surah. */
+  private opens = false;
   private waiting = false;
   /** Moved once this session: he no longer begins. */
   private moved = false;
@@ -203,6 +218,31 @@ export class RecitationPlaceFinder {
     const best = this.openings.reduce((a, b) => (b.fit.score > a.fit.score ? b : a));
     const enough = this.boundary && this.wordsSince <= MAX_ALIKE ? LIKELY_OPENING : LIKELY_INSIDE;
     return best.fit.score >= enough ? this.words[this.openingAt(best.surah)].page : null;
+  }
+
+  /**
+   * The page of the surah a partial transcript is already in, to be opened while its words are still
+   * being settled. A short last word may be the start of another, so it does not count. Nothing is
+   * remembered: only final transcripts move the following.
+   */
+  foresee(text: string, place: FollowedPlace): number | null {
+    const tokens = queryTokens(text);
+    if (spellingSkeleton(tokens[tokens.length - 1] ?? "").length < ONE_WORD_LETTERS) tokens.pop();
+    if (!tokens.length || !(this.boundary || this.endsWithin(place, tokens.length))) return null;
+    const { heard, opening, followed, expected, afterSurah, opens, waiting, moved, lettersHeard, boundary, wordsSince } = this;
+    const fits = this.openings.map(({ fit }) => fit.copy());
+    this.heard = [...heard];
+    this.opening = opening && [...opening];
+    const found = this.hear(tokens.join(" "), place);
+    Object.assign(this, { heard, opening, followed, expected, afterSurah, opens, waiting, moved, lettersHeard, boundary, wordsSince });
+    this.openings.forEach(({ fit }, i) => fit.put(fits[i]));
+    return found && found.position === 1 && found.verseKey.endsWith(":1") ? found.page : null;
+  }
+
+  /** The surah being read is over within this many words. */
+  private endsWithin({ next, atEnd }: FollowedPlace, words: number) {
+    const at = next ? this.indexByKey.get(`${next.verseKey}:${next.position}`) : undefined;
+    return !!atEnd || (at !== undefined && this.words[Math.min(this.words.length - 1, at + words)].surah !== this.words[at].surah);
   }
 
   /** Takes a final transcript; returns a place only when following has to move there. */
@@ -282,8 +322,10 @@ export class RecitationPlaceFinder {
       this.expected = !atEnd && into <= BASMALA_WORDS ? surah : null;
       this.afterSurah = atEnd || (ended && placed >= PLACED_WORDS);
       this.opening = ended ? [spellingSkeleton(token)] : [];
+      this.opens = this.afterSurah || basmala;
       return;
     }
+    if (spellingSkeleton(token) === this.words[BASMALA_WORDS - 1].text) this.opens = true;
     this.opening.push(spellingSkeleton(token));
   }
 
@@ -380,7 +422,8 @@ export class RecitationPlaceFinder {
       if (fits.length === 1 && longest >= OPENING_RUN) this.opening = null;
       return null;
     }
-    if (fits.length === 1 && longest >= OPENING_RUN && !this.nearlyAnother(fits[0])) {
+    const enough = longest >= OPENING_RUN || (this.opens && said[from].length >= ONE_WORD_LETTERS && !BETWEEN.has(said[from]));
+    if (fits.length === 1 && enough && !this.nearlyAnother(fits[0])) {
       const first = this.words[this.openingAt(fits[0])];
       return { verseKey: first.verseKey, position: first.position, page: first.page, heard: this.heard.slice(-longest) };
     }
