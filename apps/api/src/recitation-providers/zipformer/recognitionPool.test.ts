@@ -29,29 +29,27 @@ function pool(max: number, idleMs = 60_000) {
   return { made, threads, reader, tell };
 }
 
-test("each reader gets a thread of his own, and the next one is loaded ahead", () => {
-  const { made, threads, reader } = pool(3);
+test("each reader gets a thread of his own while there are any, and two are loaded ahead", () => {
+  const { made, threads, reader } = pool(4);
   made.warm();
-  assert.equal(threads.length, 1);
-  reader();
   assert.equal(threads.length, 2);
-  reader();
   reader();
   assert.equal(threads.length, 3);
   reader();
-  assert.deepEqual(threads.map((thread) => thread.opened), [2, 1, 1]);
+  reader();
+  assert.equal(threads.length, 4);
+  reader();
+  reader();
+  assert.deepEqual(threads.map((thread) => thread.opened), [2, 1, 1, 1]);
 });
 
-test("a reader does not wait for a thread that is still loading", () => {
+test("a loaded thread is taken before one still loading, and a free one before sharing", () => {
   const { made, threads, reader } = pool(3);
   made.warm();
-  threads[0].say("message", { warm: true });
-  reader();
-  reader();
-  assert.deepEqual(threads.map((thread) => thread.opened), [2, 0]);
   threads[1].say("message", { warm: true });
   reader();
-  assert.deepEqual(threads.map((thread) => thread.opened), [2, 1, 0]);
+  reader();
+  assert.deepEqual(threads.map((thread) => thread.opened), [1, 1, 0]);
 });
 
 test("audio goes only to an open session, and its words come back to that reader alone", () => {
@@ -81,28 +79,30 @@ test("a closed session hears nothing more", () => {
   assert.equal(threads[0].sent.filter((message) => message.type === "close").length, 1);
 });
 
-test("a thread that fails ends its own readers only, and the next reader gets a new one", () => {
-  const { threads, reader } = pool(2);
+test("a thread that fails ends its own readers only, and the next reader gets another", () => {
+  const { made, threads, reader } = pool(2);
   const a = reader();
   const b = reader();
   threads[0].say("error", new Error("crash"));
   threads[0].say("exit", 1);
   assert.deepEqual(a.heard, ["onError Recognition thread stopped", "onClose 1011 Zipformer model unavailable"]);
   assert.deepEqual(b.heard, []);
+  assert.equal(made.threads, 1);
   reader();
   assert.equal(threads.length, 3);
+  assert.equal(threads[2].opened, 1);
 });
 
 test("threads too many stop after a quiet while, never one in use", async () => {
-  const { made, threads, reader } = pool(3, 20);
+  const { made, threads, reader } = pool(5, 20);
   const a = reader();
   const b = reader();
-  assert.equal(made.threads, 3);
+  assert.equal(made.threads, 4);
   b.provider.close();
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(made.threads, 2);
+  assert.equal(made.threads, 3);
   assert.equal(threads[0].stopped, false);
   a.provider.close();
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(made.threads, 1);
+  assert.equal(made.threads, 2);
 });

@@ -37,10 +37,15 @@ interface Seat {
   gone: boolean;
 }
 
-/** Sharing a loaded thread with one reader beats waiting for another to load; with two it does not. */
-const LOADING = 1.5;
+/**
+ * A reader fills most of a core on the server: two on one thread are both late to the end,
+ * while an empty thread still loading is late only for its first seconds.
+ */
+const LOADING = 0.5;
 
-const MAX_THREADS = 4;
+const MAX_THREADS = 7;
+/** Kept loaded: this many when nobody recites, and this many free ones while somebody does. */
+const SPARE = 2;
 const IDLE_MS = 10 * 60_000;
 
 /** One core is left to the server itself. TABYAN_RECOGNITION_THREADS overrides. */
@@ -58,7 +63,7 @@ function startThread(): RecognitionThread {
 /**
  * onnxruntime-node runs the model on the thread that asks, so on the server's own thread all
  * readers and every request shared one core. Here each reader goes to the thread with the fewest;
- * one thread more than are in use is kept loaded, and the ones too many stop after a quiet while.
+ * the next ones are kept loaded ahead, and the ones too many stop after a quiet while.
  */
 export class RecognitionPool {
   private seats: Seat[] = [];
@@ -75,9 +80,13 @@ export class RecognitionPool {
     return this.seats.length;
   }
 
-  /** Loads the first thread before anyone recites. */
+  /** Loads threads before they are needed. */
   warm() {
-    if (!this.seats.length) this.add();
+    while (this.seats.length < this.max && this.free().length < SPARE) this.add();
+  }
+
+  private free() {
+    return this.seats.filter((seat) => !seat.sessions.size);
   }
 
   open(listener: Listener) {
@@ -87,7 +96,7 @@ export class RecognitionPool {
     const id = this.nextId++;
     seat.sessions.set(id, listener);
     seat.thread.postMessage({ type: "open", id });
-    if (this.seats.length < this.max && this.seats.every((other) => other.sessions.size)) this.add();
+    this.warm();
     return {
       send: (message: ToWorker, transfer?: ArrayBuffer[]) => { if (!seat.gone) seat.thread.postMessage(message, transfer); },
       id,
@@ -126,13 +135,12 @@ export class RecognitionPool {
     for (const listener of lost) listener.lost();
   }
 
-  /** After a quiet while, one empty thread is enough. */
+  /** After a quiet while, the spare ones are enough. */
   private restLater() {
     if (this.quiet) clearTimeout(this.quiet);
     this.quiet = setTimeout(() => {
       this.quiet = null;
-      const empty = this.seats.filter((seat) => !seat.sessions.size);
-      for (const seat of empty.slice(1)) {
+      for (const seat of this.free().slice(SPARE)) {
         this.drop(seat);
         void seat.thread.terminate();
       }
