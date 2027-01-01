@@ -726,7 +726,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   const fit = computeMushafPageFit(size.w, size.h);
   const pageW = fit.w;
   const pageH = fit.h;
-  const numberBelow = fit.mode === "fill" && fit.h > size.h + 1 && !zoomPan.zoomedIn;
+  const numberBelow = fit.numberBelow;
   const pageReady = status === "ok" && data !== null && data.p === page;
   // A mixed page has more than one real Surah (e.g. 554: Al-Jumu'ah + Al-Munafiqun).
   const surahName = pageReady
@@ -2124,7 +2124,6 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     <div
       className="tby-reader fixed inset-0 z-[100] flex flex-col"
       data-fit={fit.mode}
-      data-number-below={numberBelow || undefined}
       data-chrome={barsVisible ? "shown" : "hidden"}
       data-mode={mode}
       data-zoomed={zoomPan.zoomedIn}
@@ -2141,7 +2140,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       }}
     >
 
-      {numberBelow && data && <span className="tby-strip-page" aria-hidden="true">{toArabicDigits(data.p)}</span>}
+      {numberBelow && data && !zoomPan.zoomedIn && !sessionActive && !testActive && !showAudio && <span className="tby-strip-page" aria-hidden="true">{toArabicDigits(data.p)}</span>}
 
       {/* ══ منطقة القراءة (touch-none — إيماءات فقط) ══════════════════════ */}
       <div
@@ -2186,6 +2185,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
                         : undefined
                     }
                     audioVerseKey={audioVerseKey}
+                    numberBelow={numberBelow}
                   />
                   </MushafPageFrame>
                 </div>

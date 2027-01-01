@@ -26,17 +26,34 @@ export const NARROW_STAGE_PADDING = 0;
  * كتلة الأسطر (622/917) + هذان الهامشان.
  */
 export const PAGE_FRAME_INSET = 28;
+/** من إطار الصفحة إلى أول الأسطر وآخرها. */
+export const FRAME_GAP = 7;
+/** تحت الإطار حين يكون رقم الصفحة خارج الورقة، في الشريط أسفل الشاشة. */
+export const FRAME_EDGE = 4;
+/** أقصى تقريب بين الأسطر، وفقط حين يُظهر الإطار كله دون تمرير. */
+const MAX_TIGHTEN = 0.96;
+
+/** عرض السطر الكامل داخل الإطار. */
+export function pageTextWidth(w: number): number {
+  return w - 2 * Math.max(17, w * 0.04);
+}
+/** ارتفاع كتلة الأسطر بكثافة المطبوع: أعرض سطر فيه 94٪ من عرض الصفحة. */
+function printedLinesH(w: number): number {
+  return pageTextWidth(w) / 0.94 / PAGE_ASPECT;
+}
 
 export interface MushafPageFit {
   w: number;
   h: number;
   /** "fill": paper spans the whole phone viewport; "aspect": printed proportions, centred. */
   mode: "aspect" | "fill";
+  /** The page number sits below the paper, which then needs no bottom margin for it. */
+  numberBelow: boolean;
 }
 
 export function computeMushafPageFit(boxW: number, boxH: number): MushafPageFit {
   if (boxW <= 16 || boxH <= 16) {
-    return { w: 0, h: 0, mode: "aspect" };
+    return { w: 0, h: 0, mode: "aspect", numberBelow: false };
   }
   // Phones (including wide, short landscape viewports) take the full width; the paper
   // stretches to the viewport height (the 15 lines spread out) and only grows taller
@@ -44,14 +61,17 @@ export function computeMushafPageFit(boxW: number, boxH: number): MushafPageFit 
   const phoneViewport = boxW < DESKTOP_MIN_W
     || (boxW < SHORT_LANDSCAPE_MAX_W && boxH < SHORT_LANDSCAPE_MAX_H);
   if (phoneViewport) {
-    const printedH = boxW / PAGE_ASPECT + PAGE_FRAME_INSET * 2;
-    return { w: boxW, h: Math.max(boxH, printedH), mode: "fill" };
+    const linesH = printedLinesH(boxW);
+    if (boxH >= linesH + (PAGE_FRAME_INSET + FRAME_GAP) * 2) return { w: boxW, h: boxH, mode: "fill", numberBelow: false };
+    const margins = PAGE_FRAME_INSET + FRAME_GAP * 2 + FRAME_EDGE;
+    const fits = boxH >= linesH * MAX_TIGHTEN + margins;
+    return { w: boxW, h: fits ? boxH : linesH + margins, mode: "fill", numberBelow: true };
   }
   const available = Math.max(0, boxW - PAGE_SIDE_MARGIN * 2);
   const availableHeight = Math.max(0, boxH - PAGE_VERTICAL_MARGIN * 2 - PAGE_FRAME_INSET * 2);
-  if (availableHeight === 0) return { w: 0, h: 0, mode: "aspect" };
+  if (availableHeight === 0) return { w: 0, h: 0, mode: "aspect", numberBelow: false };
   const w = Math.min(available, availableHeight * PAGE_ASPECT, DESKTOP_MAX_PAGE_W);
-  return { w, h: w / PAGE_ASPECT + PAGE_FRAME_INSET * 2, mode: "aspect" };
+  return { w, h: w / PAGE_ASPECT + PAGE_FRAME_INSET * 2, mode: "aspect", numberBelow: false };
 }
 
 const CACHE_NAME = "tabyan-mushaf-qcf2";

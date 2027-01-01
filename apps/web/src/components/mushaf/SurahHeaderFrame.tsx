@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { fitMeasuredTitle, measureInk } from "@/lib/mushaf/title-fit";
 import { surahNameInk } from "@/lib/mushaf/surah-name-ink";
 import { createFrameScheduler } from "@/lib/mushaf/frame-scheduler";
-import SurahHeaderOrnament from "./SurahHeaderOrnament";
-import { SURAH_NAME_FONT_FAMILY, SURAH_TITLE_STRETCH, surahBannerLayout, surahNameGlyph } from "@workspace/tabyan-domain/surah-banner";
+import bannerArt from "../../assets/mushaf/surah-banner.webp";
+import { SURAH_NAME_FONT_FAMILY, SURAH_TITLE_STRETCH, surahNameGlyph } from "@workspace/tabyan-domain/surah-banner";
 
 export type SurahHeaderVariant = "standard" | "opening";
 
@@ -16,6 +16,9 @@ interface Props {
   /** "opening": the Mushaf's opening spread, which has real margin around its header. */
   variant?: SurahHeaderVariant;
 }
+
+/** surah-banner.webp: طرفان مزخرفان بينهما شريط يُمدّ. */
+const BANNER_ART = { height: 132, side: 273 };
 
 /**
  * ترويسة السورة — إطار مطبوع هادئ يحافظ على موضع سطر QCF المخصص للعنوان.
@@ -33,19 +36,8 @@ export default function SurahHeaderFrame({ surahName, rowH, surahNumber, width =
   const titleRef = useRef<HTMLSpanElement>(null);
   const [fit, setFit] = useState<{ fontSize: number; dx: number; dy: number } | null>(null);
   const [failed, setFailed] = useState(false);
-  // The ornament is drawn for the banner's real proportions, so it measures itself.
-  const bannerRef = useRef<HTMLDivElement>(null);
-  const [aspect, setAspect] = useState(() => (width > 0 ? (width * 0.94) / bandH : 7.1));
-  useLayoutEffect(() => {
-    const el = bannerRef.current;
-    if (!el) return;
-    const update = () => { if (el.clientWidth > 0 && el.clientHeight > 0) setAspect(el.clientWidth / el.clientHeight); };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const banner = surahBannerLayout(aspect);
+  // الزخرفة طرفان ثابتا النسبة، وبينهما أرضية العنوان؛ وفي صفحتي الافتتاح هي من إطار الصفحة نفسه.
+  const side = (BANNER_ART.side / BANNER_ART.height) * bandH;
   // With the number known, the title is the printed mushaf's calligraphy (one glyph per surah).
   const text = calligraphy ? surahNameGlyph(surahNumber) : `سُورَةُ ${surahName}`;
   useLayoutEffect(() => {
@@ -79,7 +71,6 @@ export default function SurahHeaderFrame({ surahName, rowH, surahNumber, width =
   }, [text, maxTitle, calligraphy, surahNumber]);
   return (
     <div
-      ref={bannerRef}
       className="tby-surah-banner"
       data-surah-frame={surahName}
       data-variant={variant}
@@ -88,13 +79,20 @@ export default function SurahHeaderFrame({ surahName, rowH, surahNumber, width =
       dir="rtl"
       style={{
         height: bandH,
+        width: variant === "opening" ? undefined : width || undefined,
         ["--band-h" as string]: `${bandH}px`,
-        // The title fills the cartouche.
-        ["--sb-title-w" as string]: `${banner.title.width * 100}%`,
-        ["--sb-title-h" as string]: `${banner.title.height * 100}%`,
+        // العنوان داخل الأرضية، لا يبلغ الزخرفة.
+        ["--sb-title-w" as string]: variant === "opening" ? "38%" : `calc(100% - ${side * 1.6}px)`,
+        ["--sb-title-h" as string]: variant === "opening" ? "50%" : "66%",
       }}
     >
-      <SurahHeaderOrnament aspect={aspect} />
+      {variant !== "opening" && (
+        <div
+          className="tby-surah-art"
+          style={{ borderWidth: `0 ${side}px`, borderImageSource: `url(${bannerArt})`, borderImageSlice: `0 ${BANNER_ART.side} fill` }}
+          aria-hidden="true"
+        />
+      )}
       <div className="tby-surah-cartouche">
         <div ref={bodyRef} className="tby-surah-cartouche-body">
           <span ref={titleRef} className="tby-surah-title" aria-label={calligraphy ? `سورة ${surahName}` : undefined} style={{ fontFamily: calligraphy ? `"${SURAH_NAME_FONT_FAMILY}", serif` : undefined, fontSize: fit?.fontSize ?? maxTitle * 0.6, fontWeight: 400, lineHeight: 1, visibility: fit || failed ? "visible" : "hidden", top: fit?.dy ?? 0, left: fit?.dx ?? 0, maxWidth: "none", transform: calligraphy && SURAH_TITLE_STRETCH !== 1 ? `scaleX(${SURAH_TITLE_STRETCH})` : undefined }}>

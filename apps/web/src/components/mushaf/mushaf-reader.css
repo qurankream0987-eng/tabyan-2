@@ -555,7 +555,7 @@
 .tby-reading-stage > * { margin-block: auto; }
 
 /* ── Printed surah opening ─────────────────────────────────────────────── */
-.tby-surah-banner, .tby-page-footer {
+.tby-surah-banner {
   --hdr-ivory: var(--mushaf-paper);
   --hdr-ink: var(--mushaf-ink);
   --hdr-green: var(--mushaf-orn);
@@ -721,42 +721,6 @@
   text-shadow: 0 0 0.025em var(--mushaf-orn-accent);
 }
 
-.tby-page-footer {
-  position: absolute;
-  z-index: 1;
-  inset-inline: 5%;
-  bottom: 3.1%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 18px;
-  pointer-events: none;
-  color: var(--mushaf-orn-deep);
-  background:
-    linear-gradient(
-      90deg,
-      transparent,
-      color-mix(in srgb, var(--mushaf-orn-accent) 68%, transparent) 9%,
-      color-mix(in srgb, var(--mushaf-orn-soft) 88%, transparent) 50%,
-      color-mix(in srgb, var(--mushaf-orn-accent) 68%, transparent) 91%,
-      transparent
-    ) center / 100% 1px no-repeat;
-}
-.tby-page-footer > span {
-  display: grid;
-  place-items: center;
-  min-width: 24px;
-  height: 18px;
-  padding-inline: 4px;
-  border: 1px solid var(--mushaf-orn-accent);
-  border-radius: 50%;
-  background: var(--mushaf-paper);
-  box-shadow: 0 0 0 2px var(--mushaf-paper);
-  font-family: var(--font-readex, sans-serif);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-}
 
 @media (max-width: 420px) {
   .tby-surah-banner { width: 95%; }
@@ -861,40 +825,6 @@
   line-height: 1;
 }
 
-.tby-page-footer {
-  min-height: 0;
-  aspect-ratio: 932 / 90;
-  overflow: visible;
-  background: none;
-  /* خلفية الصورة عاجية مصمتة؛ الضرب يُبقي الرسم وحده على لون الورقة. */
-  mix-blend-mode: multiply;
-  isolation: isolate;
-}
-.tby-page-footer-art {
-  position: absolute;
-  z-index: 0;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  pointer-events: none;
-  /* عاجي الخلفية يصير أبيض صرفاً، فلا يترك الضرب أثراً حول الرسم. */
-  filter: brightness(1.07);
-}
-.tby-page-footer > span {
-  position: relative;
-  z-index: 1;
-  min-width: 14px;
-  width: max-content;
-  height: 16px;
-  padding-inline: 2px;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  box-shadow: none;
-  color: var(--hdr-green);
-  font-size: 10px;
-}
 
 @media (max-width: 420px) {
   .tby-surah-banner { width: 95%; }
@@ -1860,24 +1790,24 @@
 .tby-reader[data-mode]:not([data-zoomed="true"]) .tby-reading-stage { align-items: flex-start; padding-block: 0 12px; }
 .tby-reader[data-mode]:not([data-zoomed="true"]) .tby-reading-stage > * { margin-block: 0 auto; }
 
-/* Page frame: thin gold double rule + corner bosses, overlay only. */
-.tby-page-frame-rule, .tby-page-frame-corner { position: absolute; pointer-events: none; z-index: 3; }
-.tby-page-frame-rule {
-  inset: 0; border-radius: var(--mushaf-radius, 6px);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mushaf-orn-accent) 55%, transparent),
-              inset 0 0 0 4px var(--mushaf-paper),
-              inset 0 0 0 5px color-mix(in srgb, var(--mushaf-orn) 22%, transparent);
+/* إطار الصفحة: خط عنابي، فذهبي، فعنابي رفيع. زخرفة فقط خارج الأسطر. */
+.tby-page-border {
+  position: absolute; z-index: 0 !important; inset-inline: 5px; pointer-events: none;
+  border: 2.5px solid #800020;
 }
-.tby-page-frame-corner { width: 9px; height: 9px; transform: rotate(45deg); background: var(--mushaf-orn-accent); border: 1px solid var(--mushaf-paper); }
-.tby-page-frame-corner[data-c="tr"] { top: -4px; right: -4px; }
-.tby-page-frame-corner[data-c="tl"] { top: -4px; left: -4px; }
-.tby-page-frame-corner[data-c="br"] { bottom: -4px; right: -4px; }
-.tby-page-frame-corner[data-c="bl"] { bottom: -4px; left: -4px; }
-@media (max-width: 767px) {
-  /* Full-width phone paper: edge rule only top/bottom, no corners clipped by the viewport. */
-  .tby-page-frame-corner { display: none; }
-  .tby-page-frame-rule { border-radius: 0; box-shadow: inset 0 1px 0 color-mix(in srgb, var(--mushaf-orn-accent) 45%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--mushaf-orn-accent) 45%, transparent); }
+.tby-page-border::before, .tby-page-border::after { content: ""; position: absolute; }
+.tby-page-border::before { inset: 1px; border: 1px solid #c9a24b; }
+.tby-page-border::after { inset: 3px; border: 1px solid rgba(128, 0, 32, 0.45); }
+/* إطار الفاتحة وأول البقرة. الصورة لا تُطلب إلا فيهما. */
+.tby-opening-frame {
+  position: absolute; z-index: 0 !important; top: 0; inset-inline: 0; box-sizing: border-box; pointer-events: none;
+  border-style: solid; border-color: transparent; border-image-repeat: stretch;
 }
+.tby-surah-art {
+  position: absolute; z-index: 0; inset: 0; box-sizing: border-box; pointer-events: none;
+  border-style: solid; border-color: #800020; border-image-repeat: stretch;
+}
+
 @media (min-width: 768px) {
   /* النسب تجمع إلى 100٪ كي تبقى الأرضية معتمة فلا تشفّ واجهة التطبيق من خلفها. */
   .tby-reader[data-fit="aspect"] { background: color-mix(in srgb, var(--mushaf-ground) 94%, var(--mushaf-orn)); }
@@ -1965,17 +1895,11 @@
   color: var(--mushaf-ink); font-family: "Tabyan Surah Amiri", var(--font-amiri), serif;
   font-size: 14px; line-height: 28px; font-variant-numeric: tabular-nums; pointer-events: none;
 }
-.tby-reader[data-number-below="true"] .tby-page-margin--bottom,
-.tby-reader[data-number-below="true"] .tby-page-footer { visibility: hidden; }
-.tby-reader:has(.tby-session-bar) .tby-strip-page, .tby-reader:has(.tby-audio-dock) .tby-strip-page { display: none; }
 .tby-page-margin > span { overflow: hidden; text-overflow: ellipsis; line-height: 28px; }
 /* الحركات فوق الأسماء تحتاج متسعاً أكثر من أواخر الحروف: السطر أخفض بأربعة بكسلات. */
 .tby-page-margin--top > span { height: 28px; line-height: 36px; }
-.tby-reader:not([data-fit="fill"]) .tby-page-margin--top > span { position: relative; top: 3px; }
 
 .tby-reader[data-fit="fill"] { --mushaf-radius: 0; background: var(--mushaf-paper); }
-.tby-reader[data-fit="fill"] .tby-page-frame-rule,
-.tby-reader[data-fit="fill"] .tby-page-frame-corner { display: none; }
 .tby-reader[data-fit="fill"] .tby-mushaf-paper { box-shadow: none; }
 
 @media (max-width: 767px) {
@@ -2022,7 +1946,7 @@
 .tby-mistake-shake { position: relative; animation: tby-mistake-shake 480ms ease-in-out !important; }
 .tby-mistake-shake-again { position: relative; animation: tby-mistake-shake-again 480ms ease-in-out !important; }
 
-/* إطار السورة يرسم زخارفه كلها (SurahHeaderOrnament)؛ العنوان وحده فوقه داخل الخرطوشة. */
+/* الزخرفة صورة (tby-surah-art)؛ العنوان وحده فوقه داخل الخرطوشة. */
 .tby-surah-banner .tby-surah-cartouche { width: var(--sb-title-w, 56%); }
 .tby-surah-banner .tby-surah-title { color: var(--mushaf-ink); background: transparent; }
 

@@ -446,12 +446,15 @@
   }
 
   /* Scrollbar — خمري ناعم */
-  ::-webkit-scrollbar          { width: 5px; height: 5px; }
-  ::-webkit-scrollbar-track    { background: transparent; }
-  ::-webkit-scrollbar-thumb    { background: rgba(128,0,32,0.35); border-radius: 8px; }
-  ::-webkit-scrollbar-thumb:hover { background: rgba(128,0,32,0.60); }
-  .dark ::-webkit-scrollbar-thumb { background: rgba(212,175,55,0.30); }
-  .dark ::-webkit-scrollbar-thumb:hover { background: rgba(212,175,55,0.55); }
+  /* للفأرة وحدها: على الهاتف يحجز الشريط المخصّص عرضاً من الصفحة فتنزاح وقت التحميل. */
+  @media (hover: hover) and (pointer: fine) {
+    ::-webkit-scrollbar          { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track    { background: transparent; }
+    ::-webkit-scrollbar-thumb    { background: rgba(128,0,32,0.35); border-radius: 8px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(128,0,32,0.60); }
+    .dark ::-webkit-scrollbar-thumb { background: rgba(212,175,55,0.30); }
+    .dark ::-webkit-scrollbar-thumb:hover { background: rgba(212,175,55,0.55); }
+  }
 
   /* Focus ring — accessible + branded */
   :focus-visible {

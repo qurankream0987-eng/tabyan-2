@@ -12,9 +12,9 @@
  */
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import SurahHeaderFrame from "./SurahHeaderFrame";
-import footerReference from "../../assets/mushaf/surah-footer-tabyan-burgundy.png";
-import { PAGE_ASPECT, PAGE_FRAME_INSET } from "@/lib/mushaf/pages";
-import { BASMALA_FONT_PAGE, BASMALA_GLYPHS, computePageLayout, LINE_COUNT, maxFontSizeFor, QCF_WORD_GAP, type PageVariant } from "@/lib/mushaf/page-layout";
+import openingFrame from "../../assets/mushaf/opening-frame.webp";
+import { FRAME_EDGE, FRAME_GAP, PAGE_ASPECT, PAGE_FRAME_INSET, pageTextWidth } from "@/lib/mushaf/pages";
+import { BASMALA_FONT_PAGE, BASMALA_GLYPHS, computePageLayout, LINE_COUNT, QCF_WORD_GAP, type PageVariant } from "@/lib/mushaf/page-layout";
 import { ensurePageFont, pageFontFamily } from "@/lib/mushaf/fonts";
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { buildPageLines, type MushafPageData, type LineWord } from "@/lib/mushaf/types";
@@ -28,6 +28,11 @@ import type { HideMode } from "@/lib/recitation-types";
 const BASMALAH_TEXT = "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ";
 /** حبر أسود وورق عاجي ثابتان — لون فقط، دون تغيير هندسة الصفحة. */
 const INK = "var(--mushaf-ink, #000)";
+
+/** سطر يبلغ هذا القدر من أعرض أسطر الصفحة سطر كامل: يُمدّ إلى طرفيه بالفراغ بين كلماته وحده. */
+const FULL_LINE = 0.86;
+/** إطار صفحتي الافتتاح (960×2025): الزوايا والأقواس ثابتة النسبة، ويطول ما بينها وحده. */
+const OPENING_ART = { width: 960, cap: 565, side: 102 };
 
 /**
  * هامش الورقة المطبوع: «الجزء السادس» يميناً، و«سُورَةُ …» يساراً باسم سورة آخر آية في
@@ -115,6 +120,7 @@ function MushafPage({
   globalHideMode,
   revealedGlobalWords,
   audioVerseKey,
+  numberBelow = false,
 }: {
   data: MushafPageData;
   width: number;
@@ -124,10 +130,15 @@ function MushafPage({
   globalHideMode?: HideMode | null;
   revealedGlobalWords?: Map<string, number>;
   audioVerseKey?: string | null;
+  /** رقم الصفحة خارج الورقة (في الشريط أسفل الشاشة)، فيمتد الإطار إلى آخرها. */
+  numberBelow?: boolean;
 }) {
   // الورقة = كتلة الأسطر + هامشا الترويسة ورقم الصفحة؛ هندسة QCF تُحسب على كتلة الأسطر وحدها.
   const paperH = heightProp ?? width / PAGE_ASPECT + PAGE_FRAME_INSET * 2;
-  const height = paperH - PAGE_FRAME_INSET * 2;
+  const contentTop = PAGE_FRAME_INSET + FRAME_GAP;
+  const frameBottom = numberBelow ? FRAME_EDGE : PAGE_FRAME_INSET;
+  const height = paperH - contentTop - frameBottom - FRAME_GAP;
+  const inner = pageTextWidth(width);
   const family = pageFontFamily(data.p);
   const saidTrail = useSaidTrail(recitation?.sayingWord, recitation?.wordStates);
   const lines = useMemo(() => buildPageLines(data), [data]);
@@ -143,12 +154,18 @@ function MushafPage({
   const rowCount = Math.max(1, ...lines.map((line) => line.line));
   const pageVariant: PageVariant = data.p === 1 || data.p === 2 ? "opening" : "standard";
   const titleRowH = height / LINE_COUNT;
-  const [fontSize, setFontSize] = useState(0);
+  // عرض كل سطر بوحدة حجم الخط، والحجم الذي يملأ به أعرضُها الصفحة.
+  const [type, setType] = useState<{ fontSize: number; widths: Map<number, number> }>({ fontSize: 0, widths: new Map() });
+  const fontSize = type.fontSize;
+  const isOpening = pageVariant === "opening";
   const layout = useMemo(
     () => computePageLayout(lines, rowCount, height, pageVariant),
     [lines, rowCount, height, pageVariant],
   );
   const rowH = layout.wordRowH;
+  // أسطر الافتتاح (دون الترويسة، فهي في لوح الإطار) بين أعلى القوسين.
+  const openingRows = useMemo(() => lines.filter((m) => m.kind !== "surah-header").map((m) => m.line), [lines]);
+  const openingBlock = (paperH - (numberBelow ? 0 : PAGE_FRAME_INSET) - width * 0.72) / Math.max(1, openingRows.length);
   const margin = useMemo(() => pageMarginLabels(data), [data]);
 
   const wordPositions = useMemo(() => {
@@ -163,7 +180,7 @@ function MushafPage({
 
   useLayoutEffect(() => {
     let cancelled = false;
-    setFontSize(0);
+    setType({ fontSize: 0, widths: new Map() });
     (async () => {
       try { await document.fonts.load(`100px "${family}"`); } catch { /* نتابع */ }
       const ctx = document.createElement("canvas").getContext("2d");
@@ -172,46 +189,72 @@ function MushafPage({
       // Words sit closer than the font's space, as on the printed page (QCF_WORD_GAP).
       const spaceW = ctx.measureText(" ").width * QCF_WORD_GAP;
       let maxLine = 0;
+      const widths = new Map<number, number>();
       for (const m of lines) {
         if (m.kind !== "words" || !m.words?.length) continue;
         const w = m.words.reduce((s, word) => s + ctx.measureText(word.code).width, 0) + (m.words.length - 1) * spaceW;
+        widths.set(m.line, w / 100);
         if (w > maxLine) maxLine = w;
       }
-      const inner = width * 0.94;
-      const fitted = maxLine > 0 ? (inner * 100) / maxLine : titleRowH * 0.5;
-      // صفحتا الافتتاح: أسطر أقصر في المطبوع، بخط الصفحات الكاملة نفسه — لا تكبير ليملأ العرض.
-      const fs = Math.min(fitted, maxFontSizeFor(layout.variant, height));
-      if (!cancelled) setFontSize(fs);
+      const fitted = maxLine > 0 ? ((isOpening ? width * 0.7 : inner) * 100) / maxLine : titleRowH * 0.5;
+      // صفحتا الافتتاح: أسطر أقصر في المطبوع، تملأ ما بين قوسي الإطار ولا تبلغهما.
+      const fs = isOpening ? Math.min(fitted, openingBlock / 1.6) : fitted;
+      if (!cancelled) setType({ fontSize: fs, widths });
     })();
     return () => { cancelled = true; };
-  }, [data, width, lines, family, titleRowH, height, layout.variant]);
+  }, [data, width, inner, lines, family, titleRowH, isOpening, openingBlock]);
+
+  const fullLine = Math.max(0, ...type.widths.values());
+  // الأسطر الكاملة تبدأ وتنتهي على حدّ واحد كالمطبوع؛ الحروف لا تُمسّ.
+  const wordSpacing = (line: number, words: number) => {
+    const w = type.widths.get(line) ?? 0;
+    return !isOpening && words > 1 && w < fullLine && w > fullLine * FULL_LINE ? ((fullLine - w) * fontSize) / (words - 1) : undefined;
+  };
+  const openingRowH = Math.min(openingBlock, fontSize * 2.05);
+  const openingRowTop = (line: number) =>
+    (paperH - (numberBelow ? 0 : PAGE_FRAME_INSET)) / 2 - (openingRowH * openingRows.length) / 2 + openingRowH * openingRows.indexOf(line);
 
   return (
     <div
       dir="rtl"
       className="tby-mushaf-paper relative mx-auto"
-      style={{ width, height: layout.paperH + PAGE_FRAME_INSET * 2, opacity: fontSize > 0 ? 1 : 0, transition: "opacity 120ms ease" }}
+      style={{ width, height: paperH, opacity: fontSize > 0 ? 1 : 0, transition: "opacity 120ms ease" }}
       data-mushaf-page={data.p}
       data-mushaf-variant={layout.variant}
     >
       {fontSize > 0 && (
         <>
+        {isOpening ? (
+          <div
+            className="tby-opening-frame"
+            style={{
+              bottom: numberBelow ? 0 : PAGE_FRAME_INSET - 4,
+              borderWidth: `${(OPENING_ART.cap * width) / OPENING_ART.width}px ${(OPENING_ART.side * width) / OPENING_ART.width}px`,
+              borderImageSource: `url(${openingFrame})`,
+              borderImageSlice: `${OPENING_ART.cap} ${OPENING_ART.side} fill`,
+            }}
+            aria-hidden="true"
+          />
+        ) : (
+          <div className="tby-page-border" style={{ top: PAGE_FRAME_INSET - 1, bottom: frameBottom - (numberBelow ? 0 : 1) }} aria-hidden="true" />
+        )}
         {/* هامش الترويسة: الجزء يميناً والسورة يساراً — يُخفى مع الترويسات في اختبار الحفظ */}
-        <div
+        {!isOpening && <div
           className="tby-page-margin tby-page-margin--top"
           style={{ height: PAGE_FRAME_INSET, opacity: recitation?.maskHeaders ? 0 : 1 }}
           aria-hidden="true"
         >
           <span>{margin.juz}</span>
           <span>{margin.surah}</span>
-        </div>
-        {layout.variant !== "opening" && (
+        </div>}
+        {!numberBelow && (
           <div className="tby-page-margin tby-page-margin--bottom" style={{ height: PAGE_FRAME_INSET }} aria-hidden="true">
             <span>{toArabicDigits(data.p)}</span>
           </div>
         )}
         {lines.map((m) => {
-          const top = PAGE_FRAME_INSET + (layout.tops.get(m.line) ?? 0);
+          const top = isOpening && m.kind !== "surah-header" ? openingRowTop(m.line) : contentTop + (layout.tops.get(m.line) ?? 0);
+          const lineH = isOpening ? openingRowH : rowH;
 
           if (m.kind === "surah-header") {
             // برواز زخرفي كامل بهوية تبيان (P0) — مكوّن مستقل، في سطر بداية
@@ -220,13 +263,13 @@ function MushafPage({
               <div
                 key={`h-${m.line}`}
                 className="absolute inset-x-0 flex items-center justify-center"
-                style={{ top, height: titleRowH, opacity: recitation?.maskHeaders ? 0 : 1, transition: "opacity 200ms ease" }}
+                style={{ top: isOpening ? width * 0.0765 : top, height: isOpening ? width * 0.155 : titleRowH, opacity: recitation?.maskHeaders ? 0 : 1, transition: "opacity 200ms ease" }}
                 aria-hidden={recitation?.maskHeaders || undefined}
               >
                 <SurahHeaderFrame
                   surahName={m.surahName ?? ""}
                   rowH={titleRowH}
-                  width={width}
+                  width={isOpening ? width : inner}
                   variant={layout.variant === "opening" ? "opening" : "standard"}
                   surahNumber={m.surahNumber}
                   ayahCount={m.ayahCount}
@@ -240,7 +283,7 @@ function MushafPage({
               <div
                 key={`b-${m.line}`}
                 className="tby-basmala-row absolute flex items-center justify-center"
-                style={{ top, height: rowH, insetInline: "3%", opacity: recitation?.maskHeaders ? 0 : 1, transition: "opacity 200ms ease" }}
+                style={{ top, height: lineH, insetInline: "3%", opacity: recitation?.maskHeaders ? 0 : 1, transition: "opacity 200ms ease" }}
               >
                 {basmalaReady ? (
                   // The printed basmala: 1:1 in the page-1 QCF font, at the size of the page's lines.
@@ -260,9 +303,9 @@ function MushafPage({
             <div
               key={`l-${m.line}`}
               className="absolute inset-x-0 flex items-center justify-center"
-              style={{ top, height: rowH }}
+              style={{ top, height: lineH }}
             >
-              <span className="tby-ayah-line whitespace-nowrap" style={{ fontFamily: family, fontSize, lineHeight: 1, color: INK }}>
+              <span className="tby-ayah-line whitespace-nowrap" style={{ fontFamily: family, fontSize, lineHeight: 1, color: INK, wordSpacing: wordSpacing(m.line, m.words!.length) }}>
                 {m.words!.map((w, i) => {
                   // حساب الـ opacity
                   const opacity = recitation
@@ -319,12 +362,6 @@ function MushafPage({
             </div>
           );
         })}
-        {layout.variant === "opening" && (
-          <div className="tby-page-footer" aria-hidden="true">
-            <img className="tby-page-footer-art" src={footerReference} alt="" draggable={false} />
-            <span>{toArabicDigits(data.p)}</span>
-          </div>
-        )}
         </>
       )}
     </div>

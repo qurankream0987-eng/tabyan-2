@@ -4,16 +4,14 @@ import { SURAHS } from "@/lib/quran-data";
 import SurahHeaderFrame from "./SurahHeaderFrame";
 
 describe("Surah title-only ornament", () => {
-  it("keeps every canonical name in full, without raster art or QCF font classes", () => {
+  it("keeps every canonical name in full, outside the art and without QCF font classes", () => {
     expect(SURAHS).toHaveLength(114);
     for (const surah of SURAHS) {
       const html = renderToStaticMarkup(<SurahHeaderFrame surahName={surah.name} width={304} rowH={30} />);
       expect(html).toContain(`سُورَةُ ${surah.name}`);
       expect(html).not.toContain("<img");
       expect(html).not.toContain("font-quran");
-      // Shared vector ornament: one side panel, drawn again mirrored, around the cartouche.
-      expect(html.match(/<use /g)?.length).toBe(2);
-      expect(html).toContain("scale(-1 1)");
+      expect(html.match(/tby-surah-art/g)?.length).toBe(1);
       expect(html).not.toContain("ترتيبها");
     }
   });
@@ -25,7 +23,9 @@ describe("Surah title-only ornament", () => {
   });
   it("preserves the existing header band geometry for both page variants", () => {
     expect(renderToStaticMarkup(<SurahHeaderFrame surahName="الكهف" width={304} rowH={30} />)).toContain(`height:${30 * 0.96}px`);
+    // The opening pages carry the art in the page frame itself.
     const opening = renderToStaticMarkup(<SurahHeaderFrame surahName="الفاتحة" width={304} rowH={30} variant="opening" />);
     expect(opening).toContain(`height:${304 * .94 * (154 / 932)}px`);
+    expect(opening).not.toContain("tby-surah-art");
   });
 });
