@@ -1408,6 +1408,8 @@
   border-color: color-mix(in srgb, var(--mushaf-error) 35%, transparent);
 }
 .tby-session-pill .tby-ai-chip { border: 0; background: transparent; min-height: 44px; }
+/* The narrowest phones: what went wrong and the way out come before the settings. */
+@media (max-width: 345px) { .tby-session-pill .tby-ai-chip ~ [data-testid="mushaf-session-settings"] { display: none; } }
 .tby-launch-chip {
   position: absolute; z-index: 21;
   bottom: calc(var(--shell-bottom-gap) + (var(--fab-size) - 36px) / 2);

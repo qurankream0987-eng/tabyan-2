@@ -69,6 +69,7 @@ export default function RecitationSessionBar({
             kind="error"
             label={presentation.label}
             failedLabel={failedLabel}
+            shortChip
             message={sessionError ?? "تعذّر الاتصال بخدمة الاستماع. نصك ظاهر ويمكنك المتابعة أو إعادة المحاولة."}
             onRetry={aiAvailable && presentation.canRetry && !busy ? onRetryAi : null}
             onDismiss={sessionError ? onClearError : null}

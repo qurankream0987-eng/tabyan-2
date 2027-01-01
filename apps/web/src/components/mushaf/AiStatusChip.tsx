@@ -12,12 +12,14 @@ interface Props {
   message?: string | null;
   /** ما حدث عند الفشل، حين لا يكون انقطاع اتصال */
   failedLabel?: string;
+  /** The label alone on the chip, where the bar has no room for more. */
+  shortChip?: boolean;
   onRetry?: (() => void) | null;
   onDismiss?: (() => void) | null;
   onOpenChange?: (open: boolean) => void;
 }
 
-export default function AiStatusChip({ kind, label, message = null, failedLabel = "غير متصل", onRetry = null, onDismiss = null, onOpenChange }: Props) {
+export default function AiStatusChip({ kind, label, message = null, failedLabel = "غير متصل", shortChip = false, onRetry = null, onDismiss = null, onOpenChange }: Props) {
   const [open, setOpen] = useState(false);
   useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   useEffect(() => () => onOpenChange?.(false), [onOpenChange]);
@@ -33,7 +35,7 @@ export default function AiStatusChip({ kind, label, message = null, failedLabel 
         data-testid="mushaf-ai-status-chip"
       >
         <span className="tby-mic-dot" data-kind={kind} aria-hidden />
-        <span>{failed ? `تبيان AI · ${failedLabel}` : label}</span>
+        <span>{failed ? shortChip ? failedLabel : `تبيان AI · ${failedLabel}` : label}</span>
       </button>
       {open && (
         <div className="tby-sheet-layer" dir="rtl">

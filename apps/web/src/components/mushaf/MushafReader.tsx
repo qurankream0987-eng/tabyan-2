@@ -2418,7 +2418,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
           busy={rec.busy}
           sessionError={rec.sessionError ?? (aiPhase === "ERROR" ? live.error : null)}
           qualityMessage={liveQualityMessage}
-          failedLabel={live.failure === "replaced" && !rec.sessionError ? "مفتوح في نافذة أخرى" : undefined}
+          failedLabel={live.failure === "replaced" && !rec.sessionError ? "في نافذة أخرى" : undefined}
           canPeek={aiPeekAvailable || (!aiRevealActive && rec.hideMode === "progressive_reveal")}
           educational={rec.mode === "educational" && !aiRevealActive ? {
             range: rec.range,
