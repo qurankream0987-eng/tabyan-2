@@ -1,5 +1,6 @@
+import { fork } from "node:child_process";
 import { availableParallelism } from "node:os";
-import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
 import { logger } from "../../lib/logger";
 import type { SpeechRecognitionProvider, SpeechRecognitionProviderEvents } from "../types";
 
@@ -19,18 +20,17 @@ interface Listener {
   lost(): void;
 }
 
-/** What the pool needs of a worker thread. */
-export interface RecognitionThread {
-  postMessage(message: ToWorker, transfer?: ArrayBuffer[]): void;
+/** What the pool needs of a recognition process. */
+export interface RecognitionProcess {
+  send(message: ToWorker): void;
   on(event: "message", listener: (message: FromWorker) => void): unknown;
   on(event: "error", listener: (error: unknown) => void): unknown;
   on(event: "exit", listener: (code: number) => void): unknown;
-  terminate(): Promise<unknown>;
-  unref(): void;
+  stop(): void;
 }
 
 interface Seat {
-  thread: RecognitionThread;
+  process: RecognitionProcess;
   sessions: Map<number, Listener>;
   /** Its models are loaded. */
   warm: boolean;
@@ -38,32 +38,39 @@ interface Seat {
 }
 
 /**
- * A reader fills most of a core on the server: two on one thread are both late to the end,
- * while an empty thread still loading is late only for its first seconds.
+ * A reader fills most of a core on the server: two in one process are both late to the end,
+ * while an empty process still loading is late only for its first seconds.
  */
 const LOADING = 0.5;
 
-const MAX_THREADS = 7;
+const MAX_PROCESSES = 7;
 /** Kept loaded: this many when nobody recites, and this many free ones while somebody does. */
 const SPARE = 2;
 const IDLE_MS = 10 * 60_000;
 
-/** One core is left to the server itself. TABYAN_RECOGNITION_THREADS overrides. */
-function threadsAllowed() {
-  const asked = Number(process.env.TABYAN_RECOGNITION_THREADS);
-  return Number.isInteger(asked) && asked > 0 ? asked : Math.min(MAX_THREADS, Math.max(1, availableParallelism() - 1));
+/** One core is left to the server itself. TABYAN_RECOGNITION_PROCESSES overrides. */
+function processesAllowed() {
+  const asked = Number(process.env.TABYAN_RECOGNITION_PROCESSES);
+  return Number.isInteger(asked) && asked > 0 ? asked : Math.min(MAX_PROCESSES, Math.max(1, availableParallelism() - 1));
 }
 
-function startThread(): RecognitionThread {
-  // The build puts the thread's file beside the server's; run from source, it is beside this one.
+function startProcess(): RecognitionProcess {
+  // The build puts the process's file beside the server's; run from source, it is beside this one.
   const file = import.meta.url.endsWith(".ts") ? "./recognitionWorker.ts" : "./recognitionWorker.mjs";
-  return new Worker(new URL(file, import.meta.url)) as RecognitionThread;
+  const child = fork(fileURLToPath(new URL(file, import.meta.url)), { serialization: "advanced" });
+  return {
+    // A message to a process that has just ended is lost; "exit" tells its readers.
+    send: (message) => { if (child.connected) child.send(message, () => undefined); },
+    on: (event: string, listener: (value: never) => void) => child.on(event, listener),
+    stop: () => { child.kill("SIGKILL"); },
+  };
 }
 
 /**
- * onnxruntime-node runs the model on the thread that asks, so on the server's own thread all
- * readers and every request shared one core. Here each reader goes to the thread with the fewest;
- * the next ones are kept loaded ahead, and the ones too many stop after a quiet while.
+ * onnxruntime-node runs the model on the thread that asks, so in the server's own process all
+ * readers and every request shared one core. Here each reader goes to the process with the fewest;
+ * the next ones are kept loaded ahead, and the ones too many stop after a quiet while. Processes
+ * and not threads: stopping a thread that has run a model can bring the whole server down.
  */
 export class RecognitionPool {
   private seats: Seat[] = [];
@@ -71,16 +78,16 @@ export class RecognitionPool {
   private quiet: NodeJS.Timeout | null = null;
 
   constructor(
-    private readonly start: () => RecognitionThread = startThread,
-    private readonly max = threadsAllowed(),
+    private readonly start: () => RecognitionProcess = startProcess,
+    private readonly max = processesAllowed(),
     private readonly idleMs = IDLE_MS,
   ) {}
 
-  get threads() {
+  get size() {
     return this.seats.length;
   }
 
-  /** Loads threads before they are needed. */
+  /** Loads processes before they are needed. */
   warm() {
     while (this.seats.length < this.max && this.free().length < SPARE) this.add();
   }
@@ -95,35 +102,34 @@ export class RecognitionPool {
     const seat = this.seats.reduce((least, other) => (load(other) < load(least) ? other : least));
     const id = this.nextId++;
     seat.sessions.set(id, listener);
-    seat.thread.postMessage({ type: "open", id });
+    seat.process.send({ type: "open", id });
     this.warm();
     return {
-      send: (message: ToWorker, transfer?: ArrayBuffer[]) => { if (!seat.gone) seat.thread.postMessage(message, transfer); },
+      send: (message: ToWorker) => { if (!seat.gone) seat.process.send(message); },
       id,
       leave: () => {
         if (!seat.sessions.delete(id) || seat.gone) return;
-        seat.thread.postMessage({ type: "close", id });
+        seat.process.send({ type: "close", id });
         this.restLater();
       },
     };
   }
 
   private add() {
-    const seat: Seat = { thread: this.start(), sessions: new Map(), warm: false, gone: false };
+    const seat: Seat = { process: this.start(), sessions: new Map(), warm: false, gone: false };
     this.seats.push(seat);
-    seat.thread.unref();
     const startedAt = performance.now();
-    seat.thread.on("message", (message) => {
+    seat.process.on("message", (message) => {
       if ("warm" in message) {
         seat.warm = true;
-        logger.info({ threads: this.seats.length, ms: Math.round(performance.now() - startedAt) }, "Recognition thread ready");
+        logger.info({ processes: this.seats.length, ms: Math.round(performance.now() - startedAt) }, "Recognition process ready");
       } else seat.sessions.get(message.id)?.told(message);
     });
-    seat.thread.on("error", (error) => {
-      logger.error({ err: error }, "Recognition thread failed");
+    seat.process.on("error", (error) => {
+      logger.error({ err: error }, "Recognition process failed");
       this.drop(seat);
     });
-    seat.thread.on("exit", () => this.drop(seat));
+    seat.process.on("exit", () => this.drop(seat));
   }
 
   private drop(seat: Seat) {
@@ -142,14 +148,14 @@ export class RecognitionPool {
       this.quiet = null;
       for (const seat of this.free().slice(SPARE)) {
         this.drop(seat);
-        void seat.thread.terminate();
+        seat.process.stop();
       }
     }, this.idleMs);
     this.quiet.unref();
   }
 }
 
-/** The zipformer provider on a thread of the pool, with the same contract. */
+/** The zipformer provider in a process of the pool, with the same contract. */
 export class PooledZipformerProvider implements SpeechRecognitionProvider {
   readonly name = "zipformer" as const;
   private seat: ReturnType<RecognitionPool["open"]> | null = null;
@@ -173,7 +179,7 @@ export class PooledZipformerProvider implements SpeechRecognitionProvider {
         if (this.closed) return;
         this.closed = true;
         this.open = false;
-        this.events.onError("Recognition thread stopped");
+        this.events.onError("Recognition process stopped");
         this.events.onClose(1011, "Zipformer model unavailable");
       },
     });
@@ -190,9 +196,8 @@ export class PooledZipformerProvider implements SpeechRecognitionProvider {
   appendAudioPcm16(pcm: Buffer) {
     if (!this.seat || !this.open || !pcm.length) return;
     this.events.onAudioForwarded?.(pcm.length);
-    // Its own copy, handed over: the socket's buffer is part of a larger one.
-    const own = new Uint8Array(pcm);
-    this.seat.send({ type: "audio", id: this.seat.id, pcm: own }, [own.buffer]);
+    // Its own copy: the socket's buffer is part of a larger one.
+    this.seat.send({ type: "audio", id: this.seat.id, pcm: new Uint8Array(pcm) });
   }
 
   commit(finalize = false, commitId?: string) {

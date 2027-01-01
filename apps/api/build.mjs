@@ -17,7 +17,7 @@ async function buildAll() {
   await esbuild({
     entryPoints: {
       index: path.resolve(artifactDir, "src/index.ts"),
-      // A thread of the recognition pool, started from its own file.
+      // A process of the recognition pool, started from its own file.
       recognitionWorker: path.resolve(artifactDir, "src/recitation-providers/zipformer/recognitionWorker.ts"),
     },
     platform: "node",

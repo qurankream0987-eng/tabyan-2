@@ -1,4 +1,3 @@
-import { parentPort } from "node:worker_threads";
 import { logger } from "../../lib/logger";
 import type { SpeechRecognitionProviderEvents } from "../types";
 import { createZipformerProvider } from "./createZipformerProvider";
@@ -7,10 +6,9 @@ import { secondListenerEnabled, sharedTilawa } from "./tilawaListener";
 import type { ZipformerStreamingProvider } from "./ZipformerStreamingProvider";
 import { sharedZipformerModel } from "./zipformerModel";
 
-/** One thread of the RecognitionPool: both recognizers, and the sessions given to it. */
-const port = parentPort!;
+/** One process of the RecognitionPool: both recognizers, and the sessions given to it. */
 const sessions = new Map<number, ZipformerStreamingProvider>();
-const post = (message: FromWorker) => port.postMessage(message);
+const post = (message: FromWorker) => { if (process.connected) process.send!(message, () => undefined); };
 
 function open(id: number) {
   const tell = (name: keyof SpeechRecognitionProviderEvents) => (...args: unknown[]) => {
@@ -32,7 +30,7 @@ function open(id: number) {
   provider.connect();
 }
 
-port.on("message", (message: ToWorker) => {
+process.on("message", (message: ToWorker) => {
   if (message.type === "open") { open(message.id); return; }
   const provider = sessions.get(message.id);
   if (!provider) return;
@@ -44,6 +42,9 @@ port.on("message", (message: ToWorker) => {
     provider.close();
   }
 });
+
+// The server is gone.
+process.on("disconnect", () => process.exit(0));
 
 // Loaded before anyone recites. A failure is told to each session, which tries again.
 void Promise.allSettled([sharedZipformerModel(), secondListenerEnabled() ? sharedTilawa() : null]).then((loads) => {
