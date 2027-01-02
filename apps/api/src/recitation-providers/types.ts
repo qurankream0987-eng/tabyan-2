@@ -20,6 +20,8 @@ export interface CanonicalTranscriptEvent {
   wordParts?: number[];
   /** For each word, 1 when only one recognizer doubted it: it does not stop the reader, but may be marked lightly. */
   wordDoubts?: number[];
+  /** For each word, 1 when two recognizers agree that the words of the mushaf right before it were left out. */
+  wordLeaps?: number[];
   /**
    * For each word that is not one of the expected words: how much better the audio fits it
    * than the best-fitting expected word, in nats (null for an expected word). Diagnostic.

@@ -155,6 +155,7 @@ type GatewayMessage =
       wordConfidences?: number[];
       wordParts?: number[];
       wordDoubts?: number[];
+      wordLeaps?: number[];
       textIsDelta?: boolean;
       confirmationEligible?: boolean;
       timing?: {
@@ -645,6 +646,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
       ...(Array.isArray(message.wordConfidences) ? { wordConfidences: message.wordConfidences } : {}),
       ...(Array.isArray(message.wordParts) ? { wordParts: message.wordParts } : {}),
       ...(Array.isArray(message.wordDoubts) ? { wordDoubts: message.wordDoubts } : {}),
+      ...(Array.isArray(message.wordLeaps) ? { wordLeaps: message.wordLeaps } : {}),
       ...(message.confirmationEligible === undefined
         ? {}
         : { confirmationEligible: message.confirmationEligible }),

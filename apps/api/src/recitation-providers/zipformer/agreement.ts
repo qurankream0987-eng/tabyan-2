@@ -22,6 +22,8 @@ export interface SecondListener {
 export interface AgreedWord extends ReadWord {
   /** The first recognizer alone thought it wrong: read on over it, with a light mark. */
   doubt?: true;
+  /** Both recognizers missed the words before it: they were left out. */
+  leap?: true;
 }
 
 interface Waiting {
@@ -44,6 +46,8 @@ interface Waiting {
 export class Agreement {
   private readonly waiting: Waiting[] = [];
   private last: number | null = null;
+  /** Words left out were agreed on, and the word after them has not gone out yet. */
+  private leap = false;
 
   constructor(
     private readonly texts: readonly string[],
@@ -90,12 +94,24 @@ export class Agreement {
     const out: AgreedWord[] = [];
     while (this.waiting.length) {
       const { heard, instead, from, to, since, due } = this.waiting[0];
-      if (!instead || !this.second.follows(from) || this.second.suspects(from, to, since)) out.push(...heard);
-      else if (ending || nowSeconds >= due) out.push(...instead);
-      else break;
+      if (!instead || !this.second.follows(from)) out.push(...this.marked(heard));
+      else if (this.second.suspects(from, to, since)) {
+        if (heard.length) out.push(...this.marked(heard));
+        else this.leap = true;
+      } else if (ending || nowSeconds >= due) {
+        out.push(...instead);
+        this.leap = false;
+      } else break;
       this.waiting.shift();
     }
     return out;
+  }
+
+  /** The first word after some that both recognizers missed. */
+  private marked(heard: ReadWord[]): AgreedWord[] {
+    if (!this.leap || !heard.length) return heard;
+    this.leap = false;
+    return [{ ...heard[0], leap: true }, ...heard.slice(1)];
   }
 
   /** What to show of the word that waits: it, as heard, and nothing after it. Null when none waits. */

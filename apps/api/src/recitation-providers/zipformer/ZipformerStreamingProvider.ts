@@ -246,6 +246,7 @@ export class ZipformerStreamingProvider implements SpeechRecognitionProvider {
       wordConfidences: words.map((word) => Math.round(word.confidence * 1000) / 1000),
       ...(isFinal && words.some((word) => word.part !== undefined) ? { wordParts: words.map((word) => word.part ?? 1) } : {}),
       ...(isFinal && words.some((word) => word.doubt) ? { wordDoubts: words.map((word) => (word.doubt ? 1 : 0)) } : {}),
+      ...(isFinal && words.some((word) => word.leap) ? { wordLeaps: words.map((word) => (word.leap ? 1 : 0)) } : {}),
       confirmationEligible: isFinal,
     });
   }

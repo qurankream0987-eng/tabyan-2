@@ -85,6 +85,23 @@ describe("recitation mistakes", () => {
     }
   });
 
+  it("one word from a little further on stops the reader when two recognizers agree on what was left out", () => {
+    const start = (...before: string[]) => {
+      const matcher = new NativeQuranLiveMatcher(range(1, 2, 7));
+      for (const word of before) matcher.feed(word, word, true, [0.95]);
+      return matcher;
+    };
+    const [, day, deen] = ayahWords(1, 4);
+    const agreed = start(...ayahWords(1, 2)).feed(day, "a", true, [0.95], { wordLeaps: [1] });
+    expect(agreed.stopped).toBe(true);
+    expect(agreed.changedWordStates).toContainEqual({ key: "1:3:1", state: "CONFIRMED_ERROR" });
+    // One heard unsurely, and one further on than they can vouch for.
+    expect(start(...ayahWords(1, 2)).feed(day, "c", true, [0.6], { wordLeaps: [1] }).stopped).toBe(false);
+    expect(start(...ayahWords(1, 2)).feed(deen, "d", true, [0.95], { wordLeaps: [1] }).stopped).toBe(false);
+    // Said just before, it may be a return to it.
+    expect(start(...ayahWords(1, 2), ...ayahWords(1, 3).slice(0, 1)).feed(ayahWords(1, 2)[0], "e", true, [0.95], { wordLeaps: [1] }).stopped).toBe(false);
+  });
+
   it("an ayah from elsewhere read in place of the expected one stops the reader there", () => {
     const foreign = ayah(2, 255).split(" ").slice(0, 10).join(" ");
     const { flagged, summary } = recite(range(67, 1, 6), [ayah(67, 1), foreign, ayah(67, 3), ayah(67, 4), ayah(67, 5)]);

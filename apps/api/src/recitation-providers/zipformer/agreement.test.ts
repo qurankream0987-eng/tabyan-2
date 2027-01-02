@@ -52,6 +52,25 @@ test("a wrong word stops only once the second listener doubts it too", () => {
   assert.equal(agreement.shown, null);
 });
 
+test("words both recognizers missed mark the word after them, once", () => {
+  const { second, agreement } = setup();
+  agreement.add([said(0), said(1), said(4)], 5);
+  second.doubted = [2];
+  const words = agreement.take(5.2, false);
+  assert.equal(out(words), "الحمد لله الرحمان");
+  assert.deepEqual(words.map((word) => word.leap ?? false), [false, false, true]);
+  agreement.add([said(5)], 6);
+  assert.deepEqual(agreement.take(6, false).map((word) => word.leap ?? false), [false]);
+});
+
+test("words only one recognizer missed mark nothing as left out", () => {
+  const { agreement } = setup();
+  agreement.add([said(0), said(1), said(4)], 5);
+  const words = agreement.take(5 + AGREEMENT_SECONDS, false);
+  assert.equal(out(words), "الحمد لله رب? العالمين? الرحمان");
+  assert.ok(words.every((word) => !word.leap));
+});
+
 test("not agreed on in time, it goes on as the word of the mushaf, marked", () => {
   const { agreement } = setup();
   agreement.add([said(0), said(1, "لله", 0.5), said(2)], 3);

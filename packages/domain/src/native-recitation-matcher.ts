@@ -165,6 +165,8 @@ export interface TranscriptContext {
   confirmationEligible?: boolean;
   /** For each word, the share of it said right before the reader went wrong inside it; 1 for a whole word. */
   wordParts?: readonly number[];
+  /** For each word, 1 when two recognizers agree that the words of the mushaf right before it were left out. */
+  wordLeaps?: readonly number[];
 }
 
 const EMPTY_MAPS = { confirmedWordKeys: new Set<string>(), wordFeedback: new Map<string, NativeWordFeedback>() };
@@ -221,6 +223,9 @@ const AGAIN_AHEAD_WORDS = 6;
  */
 const LEAP_WORDS = 12;
 const LEAP_LETTERS = 6;
+/** One word is enough when two recognizers agree that up to this many before it were left out. */
+const AGREED_LEAP_WORDS = 3;
+const AGREED_LEAP_LETTERS = 3;
 
 /** Words listed behind and ahead of the reader: more than the page he is on and any ayah shown to him. */
 const SHOWN_BEHIND = 400;
@@ -342,6 +347,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     const waiting = this.back?.next === undefined ? this.back : null;
     const all = waiting ? [...waiting.said, ...tokens] : tokens;
     const sure = waiting ? [...waiting.confidences, ...(confidences ?? tokens.map(() => 1))] : confidences;
+    const leaps = context?.wordLeaps?.length === tokens.length ? [...(waiting?.said.map(() => 0) ?? []), ...context.wordLeaps] : undefined;
     if (waiting) this.back = null;
     let result: NativeRecitationMatch<W> | null = null;
     const merge = (next: NativeRecitationMatch<W>) => {
@@ -354,7 +360,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     const take = (from: number, to: number, last: boolean) => {
       if (to <= from) return;
       const whole = from === 0 && last;
-      merge(this.feedNext(all.slice(from, to).join(" "), whole ? itemId : `${itemId}<${from}`, true, sure?.slice(from, to), context && { ...context, wordParts: undefined }));
+      merge(this.feedNext(all.slice(from, to).join(" "), whole ? itemId : `${itemId}<${from}`, true, sure?.slice(from, to), context && { ...context, wordParts: undefined, wordLeaps: leaps?.slice(from, to) }));
     };
     let from = 0;
     let due = this.matcher.committedIndex();
@@ -460,6 +466,7 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       text = text.split(" ").slice(opening).join(" ");
       wordConfidences = wordConfidences?.slice(opening);
       if (context?.wordParts) context = { ...context, wordParts: context.wordParts.slice(opening) };
+      if (context?.wordLeaps) context = { ...context, wordLeaps: context.wordLeaps.slice(opening) };
     }
     const committedBefore = this.matcher.committedIndex();
     const tokens = text.split(" ");
@@ -611,23 +618,25 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       if (waiting) {
         const second = waiting.find((index) => this.skeletonAt(index) === said);
         if (second === undefined || this.skeletonAt(second - 1)!.length + said.length < LEAP_LETTERS || this.readBehind(second - 1, due)) return null;
-        return this.stopBefore(due, second, last, context);
+        return this.stopBefore(due, second - 1, second, last, context);
       }
       if (said === this.skeletonAt(due) || said === this.skeletonAt(due + 1)) return null;
       for (let index = due + 2; index < due + LEAP_WORDS; index += 1) if (this.skeletonAt(index) === said) this.leap.next.push(index + 1);
+      const agreed = context?.wordLeaps?.[at] && said.length >= AGREED_LEAP_LETTERS ? this.leap.next.find((next) => next - 1 <= due + AGREED_LEAP_WORDS) : undefined;
+      if (agreed !== undefined && !this.saidBehind(said, due)) return this.stopBefore(due, agreed - 1, agreed - 1, last, context);
     }
     return null;
   }
 
-  /** Stops the reader on `due`, left out with those after it before the two words up to `second`. */
-  private stopBefore(due: number, second: number, last: LiveMatch<W>, context?: TranscriptContext) {
+  /** Stops the reader on `due`, left out with those after it before the words read from `first` to `second`. */
+  private stopBefore(due: number, first: number, second: number, last: LiveMatch<W>, context?: TranscriptContext) {
     const live: LiveMatch<W> = {
       ...last,
       committedIndex: second + 1,
       provisionalIndex: -1,
       committedOps: [
-        ...Array.from({ length: second - 1 - due }, (_, i) => ({ kind: "skip" as const, index: due + i })),
-        ...[second - 1, second].map((index) => ({ kind: "match" as const, index, heard: this.matcher.wordAt(index)!.normalizedText, cost: 0, confidence: 1 })),
+        ...Array.from({ length: first - due }, (_, i) => ({ kind: "skip" as const, index: due + i })),
+        ...Array.from({ length: second - first + 1 }, (_, i) => first + i).map((index) => ({ kind: "match" as const, index, heard: this.matcher.wordAt(index)!.normalizedText, cost: 0, confidence: 1 })),
       ],
       revisitOps: [],
       confidence: 1,
@@ -638,6 +647,12 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
     if (update.rewindTo !== null) this.matcher.rewindTo(update.rewindTo);
     else this.matcher.advanceTo(second + 1);
     return { live, changed: update.changed };
+  }
+
+  /** Whether the word was also read shortly before: then he may have gone back to it. */
+  private saidBehind(said: string, due: number) {
+    for (let at = Math.max(0, due - AGAIN_WORDS); at < due; at += 1) if (this.skeletonAt(at) === said) return true;
+    return false;
   }
 
   /** Whether the two words from `index` were also read shortly before: then he went back to those. */

@@ -1242,6 +1242,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
           audioReliable: live.isAudioReliable(),
           confirmationEligible: event.confirmationEligible,
           wordParts: event.wordParts,
+          wordLeaps: event.wordLeaps,
         }) ?? null;
     for (const key of doubtedWordKeys(event.text, event.isFinal ? event.wordDoubts : undefined, matcher.committedIndex(), (index) => matcher.wordAt(index))) doubtsRef.current.add(key);
     // متابعة قارئ: الموضع فقط، بلا محرك أخطاء (القارئ ليس المستخدم).
