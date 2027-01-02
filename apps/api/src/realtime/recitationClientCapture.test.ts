@@ -22,3 +22,8 @@ test("tells how the sound was taken, when the page says so", () => {
   assert.equal(readClientCapture({ ...capture, scriptCapture: 1 })?.scriptCapture, 1);
   assert.equal("scriptCapture" in readClientCapture({ ...capture, scriptCapture: "1" })!, false);
 });
+
+test("tells how long the reader waited, when the page says so", () => {
+  const read = readClientCapture({ ...capture, waitMs: 900.4, delayMs: 300, delayMaxMs: -1 })!;
+  assert.deepEqual([read.waitMs, read.delayMs, "delayMaxMs" in read], [900, 300, false]);
+});

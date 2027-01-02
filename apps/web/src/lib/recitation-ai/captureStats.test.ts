@@ -39,6 +39,20 @@ describe("CaptureStats", () => {
     expect(Object.values(stats.summary()!).every((value) => typeof value === "number")).toBe(true);
   });
 
+  it("measures from the last sound of a word to its text, on each connection", () => {
+    const stats = new CaptureStats();
+    stats.frame(2_400, speech, null, 0);
+    for (let i = 1; i <= 40; i += 1) stats.audioSent(50, i * 50);
+    stats.textArrived(980, 1_310); // its sound was sent in the frame heard at 1000
+    stats.textArrived(1_500, 1_810);
+    stats.textArrived(5_000, 9_000); // no such sound was sent
+    expect(stats.summary()).toMatchObject({ delayMs: 300, delayHighMs: 300, delayMaxMs: 310 });
+    stats.connected();
+    stats.audioSent(50, 10_000);
+    stats.textArrived(40, 12_020);
+    expect(stats.summary()!.delayMaxMs).toBe(2_020);
+  });
+
   it("has nothing to say before any sound", () => {
     expect(new CaptureStats().summary()).toBeNull();
   });

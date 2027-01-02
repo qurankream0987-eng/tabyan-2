@@ -19,7 +19,9 @@ const RANGES = {
   echoCancellation: [-1, 1],
   headset: [-1, 1],
 } as const;
-export type ClientCapture = Record<keyof typeof RANGES, number> & { scriptCapture?: number };
+/** How long the reader waited, in milliseconds. */
+const WAITS = ["waitMs", "delayMs", "delayHighMs", "delayMaxMs"] as const;
+export type ClientCapture = Record<keyof typeof RANGES, number> & { scriptCapture?: number } & Partial<Record<(typeof WAITS)[number], number>>;
 
 /** The browser's microphone numbers for the session log: these, bounded, and nothing else it sent. */
 export function readClientCapture(value: unknown): ClientCapture | null {
@@ -33,5 +35,9 @@ export function readClientCapture(value: unknown): ClientCapture | null {
   }
   // Pages opened before this was added do not send it.
   if (source.scriptCapture === 0 || source.scriptCapture === 1) result.scriptCapture = source.scriptCapture;
+  for (const field of WAITS) {
+    const ms = source[field];
+    if (typeof ms === "number" && ms >= 0 && ms <= 1e7) result[field] = Math.round(ms);
+  }
   return result;
 }

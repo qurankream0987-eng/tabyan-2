@@ -28,6 +28,12 @@ export interface CaptureSummary {
   headset: number;
   /** 1 where the sound comes through a script processor, on iPhones whose worklet loses it. */
   scriptCapture: number;
+  /** From the first sound kept to the server being ready for it. */
+  waitMs: number;
+  /** From a word's last sound to its text arriving: half the times, nine in ten, and the longest. */
+  delayMs: number;
+  delayHighMs: number;
+  delayMaxMs: number;
 }
 
 const flag = (value: unknown) => (typeof value === "boolean" ? Number(value) : -1);
@@ -58,6 +64,13 @@ export class CaptureStats {
   interruptions = 0;
   reopened = 0;
   maxUnsentBytes = 0;
+  waitMs = 0;
+  /** When the sound up to each moment sent lately was heard; the server counts from the first sent. */
+  private sent: { endMs: number; at: number }[] = [];
+  private sentMs = 0;
+  /** Delays in steps of 50 ms, the last one holding all the longer. */
+  private readonly delays = new Array<number>(201).fill(0);
+  private delayMax = 0;
 
   opened(contextHz: number, settings: MediaTrackSettings, label: string, kind: "worklet" | "script" = "worklet") {
     this.scriptCapture = Number(kind === "script");
@@ -86,6 +99,43 @@ export class CaptureStats {
     if (issue === "noisy") this.noisy += 1;
     const db = stats.rms > 0 ? -20 * Math.log10(stats.rms) : 100;
     this.levels[Math.max(0, Math.min(100, Math.round(db)))] += 1;
+  }
+
+  /** A new connection, whose audio counts from nothing. */
+  connected() {
+    this.sent = [];
+    this.sentMs = 0;
+  }
+
+  audioSent(durationMs: number, heardAt: number) {
+    this.sentMs += durationMs;
+    this.sent.push({ endMs: this.sentMs, at: heardAt });
+    if (this.sent.length > 2_400) this.sent.splice(0, 1_200);
+  }
+
+  /** Text arrived that ends with the sound at `endMs`. */
+  textArrived(endMs: number, now: number) {
+    let from = 0;
+    let to = this.sent.length;
+    while (from < to) {
+      const middle = (from + to) >> 1;
+      if (this.sent[middle].endMs < endMs) from = middle + 1;
+      else to = middle;
+    }
+    if (!this.sent[from] || (from === 0 && this.sent[0].endMs - endMs > 1_000)) return;
+    const delay = Math.max(0, now - this.sent[from].at);
+    this.delays[Math.min(200, Math.floor(delay / 50))] += 1;
+    this.delayMax = Math.max(this.delayMax, delay);
+  }
+
+  private delay(share: number) {
+    let left = this.delays.reduce((sum, count) => sum + count, 0) * share;
+    if (!left) return 0;
+    for (let step = 0; step < this.delays.length; step += 1) {
+      left -= this.delays[step];
+      if (left <= 0) return step * 50;
+    }
+    return this.delayMax;
   }
 
   private endRun() {
@@ -132,6 +182,10 @@ export class CaptureStats {
       echoCancellation: flag(this.settings.echoCancellation),
       headset: this.headset,
       scriptCapture: this.scriptCapture,
+      waitMs: Math.round(this.waitMs),
+      delayMs: this.delay(0.5),
+      delayHighMs: this.delay(0.9),
+      delayMaxMs: Math.round(this.delayMax),
     };
   }
 }

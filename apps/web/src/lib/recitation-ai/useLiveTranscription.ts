@@ -156,6 +156,7 @@ type GatewayMessage =
       wordParts?: number[];
       wordDoubts?: number[];
       wordLeaps?: number[];
+      endMs?: number;
       textIsDelta?: boolean;
       confirmationEligible?: boolean;
       timing?: {
@@ -332,7 +333,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
   const finalsRef = useRef(new RollingSamples());
   const pausedRef = useRef(false);
   const providerReadyRef = useRef(false);
-  const pendingAudioRef = useRef<{ buffer: ArrayBuffer; rms: number }[]>([]);
+  const pendingAudioRef = useRef<{ buffer: ArrayBuffer; rms: number; at: number }[]>([]);
   const keepaliveTimerRef = useRef<number | null>(null);
   const finalResolverRef = useRef<(() => void) | null>(null);
   const finalCommitIdRef = useRef<string | null>(null);
@@ -432,13 +433,13 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     }
   }, []);
 
-  const sendPcmChunk = useCallback((buffer: ArrayBuffer, rms: number) => {
+  const sendPcmChunk = useCallback((buffer: ArrayBuffer, rms: number, heardAt = performance.now()) => {
     const ws = wsRef.current;
     const stats = diagnosticRef.current;
     if (pausedRef.current) return false;
     if (!providerReadyRef.current) {
       // The provider is still connecting: hold the first words for the flush.
-      pendingAudioRef.current.push({ buffer, rms });
+      pendingAudioRef.current.push({ buffer, rms, at: heardAt });
       if (pendingAudioRef.current.length > MAX_PENDING_AUDIO_FRAMES) pendingAudioRef.current.shift();
       return true;
     }
@@ -479,6 +480,7 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
     }
     const isFirstAudioChunk = stats.audioChunkCount === 1;
     ws.send(payload);
+    captureStatsRef.current.audioSent(stats.chunkDurationMs, heardAt);
     socketLastAudioAtRef.current = Date.now();
     socketLastOutboundAtRef.current = socketLastAudioAtRef.current;
     if (import.meta.env.DEV && isFirstAudioChunk) {
@@ -1158,7 +1160,9 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
               providerReadyRef.current = true;
               const pending = pendingAudioRef.current;
               pendingAudioRef.current = [];
-              for (const frame of pending) sendPcmChunk(frame.buffer, frame.rms);
+              captureStatsRef.current.connected();
+              if (pending.length) captureStatsRef.current.waitMs = Math.max(captureStatsRef.current.waitMs, performance.now() - pending[0].at);
+              for (const frame of pending) sendPcmChunk(frame.buffer, frame.rms, frame.at);
               startKeepalive();
               stateRef.current = "listening";
               setState("listening");
@@ -1172,6 +1176,8 @@ export function useLiveTranscription(options: RealtimeTranscriptionOptions = {})
           }
           if (message.t === "transcript") {
             const now = performance.now();
+            // Partials follow the voice; a final comes on purpose only once the next sounds confirm it.
+            if (!message.isFinal && typeof message.endMs === "number") captureStatsRef.current.textArrived(message.endMs, now);
             if (!message.isFinal) {
               diagnosticRef.current.transcriptDeltaCount += 1;
               const previousDeltaAt = diagnosticRef.current.lastDeltaAt;

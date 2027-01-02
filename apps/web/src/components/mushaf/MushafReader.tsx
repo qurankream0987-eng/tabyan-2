@@ -22,7 +22,7 @@ import Icon from "@/components/app/Icon";
 import "./mushaf-reader.css";
 import { loadPage, prefetchAround, computeMushafPageFit, TOTAL_PAGES } from "@/lib/mushaf/pages";
 import { pageOfAyah } from "@/lib/mushaf/page-index";
-import { getGeneralRecitationFollowTarget } from "@/lib/mushaf/recitationPageFollow";
+import { getGeneralRecitationFollowTarget, pageAfterWord, type PageTurned } from "@/lib/mushaf/recitationPageFollow";
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { createFrameScheduler } from "@/lib/mushaf/frame-scheduler";
 import { ensurePageFont, retainPageFonts } from "@/lib/mushaf/fonts";
@@ -793,6 +793,8 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     return started;
   }, [live.start]);
 
+  /** صفحة قُلبت مع نطق آخر كلمة مما قبلها، فيُرجع إليها إن وقف القارئ فيها أو أعادها. */
+  const turnedPageRef = useRef<PageTurned | null>(null);
   /** صفحة سورة فُتحت من نص جزئي قبل أن يؤكدها النهائي، والصفحة التي كان عليها. */
   const foreseenPageRef = useRef<{ page: number; from: number } | null>(null);
   const appendNextGeneralPage = useCallback((sourcePage: number, sessionId: string) => {
@@ -846,6 +848,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     appendedMatcherPagesRef.current = new Set([page]);
     pendingAutoFollowPageRef.current = null;
     foreseenPageRef.current = null;
+    turnedPageRef.current = null;
     pageVisibilityTraceRef.current = new Set();
 
     const pageWords = options.mode === "general"
@@ -1235,6 +1238,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     }
     live.markPipelineMilestone("matcherStartMs");
     const following = followModeRef.current;
+    const committedBefore = matcher.committedIndex();
     const judged = following
       ? null
       : judgeRef.current?.feed(event.text, event.itemId, event.isFinal, event.wordConfidences, {
@@ -1300,6 +1304,27 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       reveals: match.diagnostics.committedRevealCount,
       noMatches: match.diagnostics.matcherNoMatchCount,
     };
+    if (rec.mode === "general" && !foreseenPageRef.current && pendingAutoFollowPageRef.current === null) {
+      const lastAgain = judged?.live?.revisitOps[judged.live.revisitOps.length - 1];
+      const revisited = lastAgain && lastAgain.kind !== "extra" ? lastAgain.index : null;
+      const committed = matcher.committedIndex();
+      const early = judged?.earlyWords?.length ?? 0;
+      const visiblePage = pageRef.current;
+      const target = pageAfterWord({
+        visiblePage,
+        turned: turnedPageRef.current,
+        read: revisited ?? (event.isFinal ? (committed > committedBefore ? committed - 1 : null) : early ? committed + early - 1 : null),
+        again: revisited !== null,
+        hold: engine?.strictHoldAt ?? null,
+        wordAt: (index) => matcher.wordAt(index),
+      });
+      if (target !== null && target !== visiblePage) {
+        turnedPageRef.current = target > visiblePage ? { from: visiblePage, to: target } : null;
+        pendingAutoFollowPageRef.current = target;
+        navDir.current = target > visiblePage ? "next" : "prev";
+        onNavigate(target);
+      }
+    }
     const expected: string[] = [];
     if (match.mode !== "recovery") {
       const start = engine?.strictHoldAt ?? matcher.committedIndex();
