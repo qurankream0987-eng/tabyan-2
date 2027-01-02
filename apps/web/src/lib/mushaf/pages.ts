@@ -77,10 +77,13 @@ export function computeMushafPageFit(boxW: number, boxH: number): MushafPageFit 
 const CACHE_NAME = "tabyan-mushaf-qcf2";
 const LEGACY_CACHES = ["tabyan-mushaf-pages-v1", "tabyan-mushaf-v2", "tabyan-mushaf-qcf1"]; // ذاكرة صور PNG القديمة — تُمحى مرة واحدة
 
+/** Pages whose data was corrected after devices had stored them: a new address, so that the stored copy is not used. */
+const CORRECTED_PAGES = [27, 589];
+
 const mem = new Map<number, Promise<MushafPageData>>();
 
 function pageUrl(page: number): string {
-  return `${import.meta.env.BASE_URL}mushaf/pages/${page}.json`;
+  return `${import.meta.env.BASE_URL}mushaf/pages/${page}.json${CORRECTED_PAGES.includes(page) ? "?r=2" : ""}`;
 }
 
 async function fetchPage(page: number): Promise<MushafPageData> {
@@ -143,4 +146,7 @@ export async function clearMushafCache(): Promise<void> {
 /** إزالة ذاكرة صور PNG القديمة (النظام السابق) — تُستدعى مرة واحدة عند فتح صفحة المصحف */
 export function purgeLegacyMushafCaches(): void {
   for (const name of LEGACY_CACHES) caches.delete(name).catch(() => {});
+  caches.open(CACHE_NAME)
+    .then((c) => Promise.all(CORRECTED_PAGES.map((page) => c.delete(`${import.meta.env.BASE_URL}mushaf/pages/${page}.json`))))
+    .catch(() => {});
 }

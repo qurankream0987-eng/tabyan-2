@@ -28,6 +28,8 @@ ARG RAILWAY_BUCKET_URL_STYLE
 # Staging only: take missing files from a deployed site instead of the bucket.
 ARG BUILD_ASSETS_BASE_URL
 RUN node tools/scripts/build-assets.mjs fetch
+# The stored search index may be older than the normalizer; queries and index must be spelled alike.
+RUN node apps/web/scripts/build-quran-search-index.mjs
 
 # Staging only: "1" builds a site that is the Mushaf and nothing else.
 ARG VITE_MUSHAF_ONLY

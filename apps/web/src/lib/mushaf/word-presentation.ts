@@ -50,11 +50,11 @@ const FEEDBACK: Record<WordFeedbackState, Partial<WordPresentationStyle>> = {
   HEARD_PENDING: {
     textDecorationLine: "underline",
     textDecorationStyle: "dotted",
-    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-current, #0a66c2) 55%, transparent)", "rgba(10, 102, 194, 0.55)"),
+    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-current, #0a66c2) 55%, transparent)", "var(--mushaf-solid-heard, rgba(10, 102, 194, 0.55))"),
     textDecorationThickness: "1px",
   },
   CORRECT: {
-    color: mixed("color-mix(in srgb, var(--mushaf-ink, #231710) 78%, var(--mushaf-correct, #2f6b4a))", "rgb(10, 24, 16)"),
+    color: mixed("color-mix(in srgb, var(--mushaf-ink, #231710) 78%, var(--mushaf-correct, #2f6b4a))", "var(--mushaf-solid-correct, rgb(10, 24, 16))"),
   },
   CONFIRMED_ERROR: {
     color: ERROR,
@@ -66,27 +66,27 @@ const FEEDBACK: Record<WordFeedbackState, Partial<WordPresentationStyle>> = {
   POSSIBLE_ERROR: {
     textDecorationLine: "underline",
     textDecorationStyle: "dotted",
-    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-possible, #b7791f) 80%, transparent)", "rgba(183, 121, 31, 0.8)"),
+    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-possible, #b7791f) 80%, transparent)", "var(--mushaf-solid-possible, rgba(183, 121, 31, 0.8))"),
     textDecorationThickness: "2px",
   },
   CORRECTED: {
     color: "var(--mushaf-correct, #2f6b4a)",
     textDecorationLine: "underline",
     textDecorationStyle: "double",
-    textDecorationColor: mixed("var(--mushaf-corrected, color-mix(in srgb, var(--maroon) 35%, transparent))", "rgba(128, 0, 32, 0.38)"),
+    textDecorationColor: mixed("var(--mushaf-corrected, color-mix(in srgb, var(--maroon) 35%, transparent))", "var(--mushaf-solid-corrected, rgba(128, 0, 32, 0.38))"),
     textDecorationThickness: "1px",
   },
   PEEKED: {
     color: "var(--mushaf-peek, var(--gold))",
     textDecorationLine: "underline",
     textDecorationStyle: "dashed",
-    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-peek, #8a6a1c) 60%, transparent)", "rgba(138, 106, 28, 0.6)"),
+    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-peek, #8a6a1c) 60%, transparent)", "var(--mushaf-solid-peek, rgba(138, 106, 28, 0.6))"),
     textDecorationThickness: "1px",
   },
   SKIPPED: {
     textDecorationLine: "underline",
     textDecorationStyle: "wavy",
-    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-error, #9f1d2b) 40%, transparent)", "rgba(159, 29, 43, 0.4)"),
+    textDecorationColor: mixed("color-mix(in srgb, var(--mushaf-error, #9f1d2b) 40%, transparent)", "var(--mushaf-solid-skipped, rgba(159, 29, 43, 0.4))"),
     textDecorationThickness: "1px",
   },
 };
@@ -159,7 +159,7 @@ export function getMistakePlaceStyle(): WordPresentationStyle {
     opacity: 1,
     transition: "none",
     color: "transparent",
-    background: "rgba(159, 29, 43, 0.13)",
+    background: "var(--mushaf-error-wash, rgba(159, 29, 43, 0.13))",
     borderRadius: "0.18em",
     textDecorationLine: "underline",
     textDecorationStyle: "solid",

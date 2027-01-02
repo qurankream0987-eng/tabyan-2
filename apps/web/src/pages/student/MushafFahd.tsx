@@ -17,6 +17,8 @@ import { canRecite, type MushafAssignment } from "@/lib/recitation-assignments";
 // ── مفاتيح التخزين المحلي ────────────────────────────────────────────
 const LS_LAST_PAGE = "tabyan.mushaf.lastPage";
 const LS_BOOKMARKS = "tabyan.mushaf.bookmarks";
+/** The name a visitor's places are kept under, instead of an account's id. */
+const VISITOR = "visitor";
 
 // اسم السورة لأول آية في الصفحة
 function surahNameForPage(page: number): string {
@@ -34,6 +36,7 @@ function surahNameForPage(page: number): string {
 function ReaderView({
   page,
   accountId,
+  placesId,
   onClose,
   onNavigate,
   bookmarks,
@@ -42,16 +45,17 @@ function ReaderView({
 }: {
   page: number;
   accountId: string | null;
+  placesId: string | null;
   onClose: () => void;
   onNavigate: (p: number) => void;
   bookmarks: number[];
   toggleBookmark: (p: number) => void;
   assignment: MushafAssignment | null;
 }) {
-  // آخر صفحة مقروءة محفوظة ضمن الحساب الحالي فقط.
+  // آخر صفحة مقروءة محفوظة ضمن الحساب الحالي فقط، أو على الجهاز للزائر.
   useEffect(() => {
-    writeAccountStorage(accountId, LS_LAST_PAGE, String(page));
-  }, [accountId, page]);
+    writeAccountStorage(placesId, LS_LAST_PAGE, String(page));
+  }, [placesId, page]);
   return (
     <MushafReader
       page={page}
@@ -112,6 +116,8 @@ export default function MushafFahd() {
 }
 
 function MushafFahdAccount({ accountId, place }: { accountId: string | null; place: RefObject<number | null | undefined> }) {
+  // A visitor's last page and bookmarks stay on the device; an account still loading is not a visitor.
+  const placesId = accountId ?? (MUSHAF_ONLY && (!authStore.isLoggedIn || authStore.isGuest) ? VISITOR : null);
   const signIn = useMushafSignIn();
   const signedIn = authStore.isLoggedIn && !authStore.isGuest;
   const [tab, setTab]             = useState<"surahs" | "juz" | "bookmarks">("surahs");
@@ -120,10 +126,12 @@ function MushafFahdAccount({ accountId, place }: { accountId: string | null; pla
   const [reader, setReader]       = useState<number | null>(() => {
     if (!MUSHAF_ONLY) return null;
     if (place.current !== undefined) return place.current;
-    const last = parseInt(readAccountStorage(accountId, LS_LAST_PAGE) ?? "", 10);
+    const last = parseInt(readAccountStorage(placesId, LS_LAST_PAGE) ?? "", 10);
     return last >= 1 && last <= TOTAL_PAGES ? last : 1;
   });
-  useEffect(() => { place.current = reader; }, [place, reader]);
+  // Page 1 shown while the account loads is not a place its reader chose.
+  const [openedAt] = useState(reader);
+  useEffect(() => { if (placesId || reader !== openedAt) place.current = reader; }, [place, placesId, openedAt, reader]);
   const [lastPage, setLastPage]   = useState<number | null>(null);
   const [bookmarks, setBookmarks] = useState<number[]>([]);
   const [savedCount, setSavedCount] = useState(0);
@@ -135,7 +143,7 @@ function MushafFahdAccount({ accountId, place }: { accountId: string | null; pla
 
   useEffect(() => {
     purgeLegacyMushafCaches();
-    const lp = readAccountStorage(accountId, LS_LAST_PAGE);
+    const lp = readAccountStorage(placesId, LS_LAST_PAGE);
     if (lp) {
       const n = parseInt(lp, 10);
       if (!isNaN(n) && n >= 1 && n <= TOTAL_PAGES) setLastPage(n);
@@ -146,7 +154,7 @@ function MushafFahdAccount({ accountId, place }: { accountId: string | null; pla
       const n = parseInt(qp, 10);
       if (!isNaN(n) && n >= 1 && n <= TOTAL_PAGES) { setReader(n); setLastPage(n); }
     }
-    const bm = readAccountStorage(accountId, LS_BOOKMARKS);
+    const bm = readAccountStorage(placesId, LS_BOOKMARKS);
     if (bm) {
       try {
         const arr = JSON.parse(bm);
@@ -154,7 +162,7 @@ function MushafFahdAccount({ accountId, place }: { accountId: string | null; pla
       } catch { /* تجاهل التخزين التالف */ }
     }
     cachedPageCount().then(setSavedCount).catch(() => {});
-  }, [accountId]);
+  }, [placesId]);
 
   useEffect(() => {
     if (reader === null) cachedPageCount().then(setSavedCount).catch(() => {});
@@ -162,8 +170,8 @@ function MushafFahdAccount({ accountId, place }: { accountId: string | null; pla
 
   const persistBookmarks = useCallback((next: number[]) => {
     setBookmarks(next);
-    writeAccountStorage(accountId, LS_BOOKMARKS, JSON.stringify(next));
-  }, [accountId]);
+    writeAccountStorage(placesId, LS_BOOKMARKS, JSON.stringify(next));
+  }, [placesId]);
 
   const toggleBookmark = useCallback((p: number) => {
     persistBookmarks(
@@ -194,6 +202,7 @@ function MushafFahdAccount({ accountId, place }: { accountId: string | null; pla
       <ReaderView
         page={reader ?? assignmentPage}
         accountId={accountId}
+        placesId={placesId}
         onClose={() => { setAssignmentDismissed(true); navigate("/student/assignments"); }}
         onNavigate={openPage}
         bookmarks={bookmarks}
@@ -210,6 +219,7 @@ function MushafFahdAccount({ accountId, place }: { accountId: string | null; pla
       <ReaderView
         page={reader}
         accountId={accountId}
+        placesId={placesId}
         onClose={() => setReader(null)}
         onNavigate={openPage}
         bookmarks={bookmarks}

@@ -96,7 +96,7 @@ export function SwitchRow({ label, description, checked, onChange, badge, disabl
       <span
         aria-hidden
         className="relative w-11 h-6 rounded-full shrink-0 transition-colors"
-        style={{ background: checked ? "var(--mushaf-primary)" : mixed("color-mix(in srgb, var(--mushaf-chrome-fg) 16%, transparent)", "rgba(54, 5, 18, 0.16)") }}
+        style={{ background: checked ? "var(--mushaf-primary)" : mixed("color-mix(in srgb, var(--mushaf-chrome-fg) 16%, transparent)", "var(--mushaf-solid-track, rgba(54, 5, 18, 0.16))") }}
       >
         <span
           className="absolute top-1 w-4 h-4 rounded-full shadow transition-all"

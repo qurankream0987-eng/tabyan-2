@@ -49,7 +49,7 @@ import {
   type CanonicalQuranWord,
 } from "@/lib/recitation-ai/canonicalWords";
 import { RecitationPlaceFinder, type RecitationPlace } from "@workspace/tabyan-domain/recitation-place-finder";
-import { closePlace, withEarlierPlaces, type PlaceResults } from "@/lib/recitation-ai/sessionResults";
+import { closePlace, surahsRead, withEarlierPlaces, type PlaceResults } from "@/lib/recitation-ai/sessionResults";
 import { onlySure, sureMistakes, type SessionReport, type SureMistake } from "@/lib/recitation-ai/sureMistakes";
 import type { MatcherDiagnostics, QuranLiveMatcher } from "@/lib/recitation-ai/QuranLiveMatcher";
 import { createLiveJudge, type LiveJudge, type LiveJudgeResult } from "@/lib/recitation-ai/liveJudge";
@@ -1504,6 +1504,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         mistakes: sure,
         unsure: earlierSureRef.current.unsure + last.unsure,
         peeks: summary.peeks,
+        surahs: surahsRead([...earlier.flatMap((place) => place.ayahs), ...engine.ayahResults()]),
       });
       if (assignmentRange && matcher) {
         assignmentPayload = buildAssignmentResult(
@@ -1858,6 +1859,12 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     void loadQuranSearchIndex().catch(() => {});
     let sessionId: string;
     try {
+      // A new visitor has no pass yet, as in startRecitationWithAi.
+      if (signIn && !(await ensureReciter())) {
+        setVoiceSearch({ phase: "idle", results: [] });
+        signIn();
+        return;
+      }
       sessionId = await rec.startSession({ mode: "general", localRange, startContext: { startPage: page } }, "visible_review");
     } catch {
       setVoiceSearch({ phase: "error", results: [], error: "تعذّر بدء الاستماع — تحقق من الاتصال" });
@@ -1872,7 +1879,7 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
       return;
     }
     setVoiceSearch({ phase: "listening", results: [] });
-  }, [audio, data, live, page, pageReady, rec, sessionActive, showAudio]);
+  }, [audio, data, live, page, pageReady, rec, sessionActive, showAudio, signIn]);
 
   // تفريغ البحث: نتائج حية مخففة (كل ~٤٠٠ms) وإيقاف تلقائي بعد ١٢ ثانية.
   useEffect(() => live.subscribe((event) => {
@@ -2077,6 +2084,16 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
 
   // مفتاح الآية الصوتية (null أثناء جلسة التسميع)
   const audioVerseKey = (showAudio && !sessionActive) ? audio.currentVerseKey : null;
+  // الصفحة تتبع القارئ المستمع إليه، ما دام من يستمع على صفحته ولم ينتقل بنفسه إلى غيرها.
+  const heardPageRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!audioVerseKey) { heardPageRef.current = null; return; }
+    const [surah, ayah] = audioVerseKey.split(":").map(Number);
+    const heard = pageOfAyah(surah, ayah);
+    const before = heardPageRef.current;
+    heardPageRef.current = heard;
+    if (before !== null && before !== heard && before === page) go(heard);
+  }, [audioVerseKey, go, page]);
 
   // ── غلاف القارئ: الزر الرئيسي أسفل اليمين + الأداة السياقية أسفل اليسار ──
   const mode: ReaderMode = readerMode === "recite" && !rec.enabled ? "read" : readerMode;

@@ -46,6 +46,12 @@ function counted(n: number, one: string, two: string, few: string, many: string)
   return `${toArabicNum(n)} ${tail >= 3 && tail <= 10 ? few : many}`;
 }
 
+function surahsLabel(surahs: number[]) {
+  const names = surahs.map((surah) => SURAHS[surah - 1]?.name ?? "");
+  if (names.length > 3) return `${names[0]} و${counted(names.length - 1, "", "", "سور أخرى", "سورة أخرى")}`;
+  return names.join(" و");
+}
+
 function Report({ report, onOpenAyah }: { report: SessionReport; onOpenAyah?: (verseKey: string) => void }) {
   const { words, ayahs, mistakes, unsure, peeks } = report;
   return (
@@ -96,7 +102,8 @@ function Report({ report, onOpenAyah }: { report: SessionReport; onOpenAyah?: (v
 export default function RecitationResultSheet({
   result, report, onOpenAyah, kindLabel, notice, onOpenHistory, onClose, onRepeat,
 }: Props) {
-  const { surahName, mode } = result;
+  const { mode } = result;
+  const surahName = mode === "general" && report?.surahs?.length ? surahsLabel(report.surahs) : result.surahName;
 
   return (
     <ReaderSheet

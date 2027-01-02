@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════════
    قارئ مصحف تبيان — نظام بصري خاص بالقارئ (ويب فقط).
-   - Tokens محلية على .tby-reader: ورق عاجي وحبر مطبوع ثابتان في كل الثيمات.
+   - Tokens محلية على .tby-reader: ورق عاجي وحبر مطبوع، ولهما ألوان ليلية في آخر الملف.
    - لا تمس هندسة أسطر QCF: كل الزخارف خارج الأسطر أو في الهوامش، pointer-events: none.
    - الحركة: opacity/transform فقط، 120–200ms، وتُلغى مع prefers-reduced-motion.
 ═══════════════════════════════════════════════════════════════════ */
@@ -1959,3 +1959,50 @@
   font-display: block;
 }
 .tby-surah-banner .tby-surah-cartouche { height: var(--sb-title-h, 100%); top: calc((100% - var(--sb-title-h, 100%)) / 2); }
+
+/* ═══ الوضع الليلي ═══════════════════════════════════════════════════════
+   ألوان تبيان نفسها على ورق خمري داكن: حبر عاجي، وذهبي مكان العنابي في النص والحدود.
+   ألوان فقط؛ لا شيء هنا يمس مقاس الصفحة أو أسطرها. */
+.dark .tby-reader {
+  --mushaf-paper: #1e0c12;
+  --mushaf-ground: #140709;
+  --mushaf-ink: #f1e6d0;
+  --mushaf-orn: #d9b65a;
+  --mushaf-orn-accent: #d4af37;
+  --mushaf-orn-deep: #ead9b4;
+  --mushaf-chrome-solid: #2b121a;
+  --mushaf-chrome-fg: #f1e6d0;
+  --mushaf-primary: #e0bd5a;
+  --mushaf-on-primary: #2a0a12;
+  --mushaf-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -14px rgba(0, 0, 0, 0.6);
+  --mushaf-current: #7ab8ff;
+  --mushaf-correct: #86cfa3;
+  --mushaf-possible: #e0a545;
+  --mushaf-possible-text: #ecbd72;
+  --mushaf-error: #ff8b97;
+  --mushaf-peek: #dfbb5f;
+  --mushaf-audio-ayah: rgba(212, 175, 55, 0.24);
+  --mushaf-error-wash: rgba(255, 139, 151, 0.2);
+  /* لمتصفحات لا تعرف color-mix (آيفون قبل 16.2): ما تحسبه المزائج المكتوبة في الصفحة نفسها. */
+  --mushaf-solid-heard: rgba(122, 184, 255, 0.6);
+  --mushaf-solid-correct: rgb(218, 225, 198);
+  --mushaf-solid-possible: rgba(224, 165, 69, 0.8);
+  --mushaf-solid-corrected: rgba(217, 182, 90, 0.38);
+  --mushaf-solid-peek: rgba(223, 187, 95, 0.6);
+  --mushaf-solid-skipped: rgba(255, 139, 151, 0.4);
+  --mushaf-solid-track: rgba(241, 230, 208, 0.16);
+  color-scheme: dark;
+}
+.dark .tby-reader[data-fit="aspect"] { background: var(--mushaf-ground); }
+.dark .tby-mushaf-paper {
+  --mushaf-paper: #1e0c12;
+  --mushaf-ink: #f1e6d0;
+  background: var(--mushaf-paper);
+}
+.dark .tby-mushaf-paper::before { display: none; }
+.dark .tby-page-border { border-color: #8e2440; }
+.dark .tby-page-border::after { border-color: rgba(142, 36, 64, 0.6); }
+.dark .tby-surah-art { border-image-source: url("../../assets/mushaf/surah-banner-night.webp") !important; }
+.dark .tby-opening-frame { border-image-source: url("../../assets/mushaf/opening-frame-night.webp") !important; }
+.dark .tby-mode-fab,
+.dark .tby-mode-option[aria-checked="true"] .tby-mode-option-icon { color: var(--mushaf-on-primary); }

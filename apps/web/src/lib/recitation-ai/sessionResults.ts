@@ -47,3 +47,8 @@ export function withEarlierPlaces(summary: RecitationSummary, earlier: readonly 
   total.accuracyPercent = assessed >= MIN_ACCURACY_SAMPLE ? Math.round((total.correctFirstTry / assessed) * 100) : null;
   return total;
 }
+
+/** The surahs with a word read right, in the order they were read. */
+export function surahsRead(ayahs: readonly { verseKey: string; correctWords: number }[]): number[] {
+  return [...new Set(ayahs.filter((ayah) => ayah.correctWords > 0).map((ayah) => Number(ayah.verseKey.split(":")[0])))];
+}

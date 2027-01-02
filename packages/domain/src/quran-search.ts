@@ -122,10 +122,60 @@ export interface SearchOptions {
   /** الكلمة الأخيرة قد تكون ناقصة (كتابة جارية/تلاوة مستمرة) */
   openLast?: boolean;
   minScore?: number;
+  /** نص كتبه القارئ بالإملاء المعتاد، لا كلمات مسموعة: يُردّ إلى رسم المصحف («يا أيها»، «الصلاة»). */
+  typed?: boolean;
+}
+
+/** A word without what ordinary spelling and the Mushaf's write differently: alif, hamza, the waw of «الصلوٰة», a doubled letter. */
+function skeleton(word: string) {
+  return word.replace(/و(?=ا?[ةه]$)/, "").replace(/[اءؤئ]/g, "").replace(/(.)\1+/g, "$1");
+}
+
+const skeletons = new WeakMap<QuranSearchIndex, Map<string, string[]>>();
+function sameSkeleton(index: QuranSearchIndex, word: string): string[] {
+  let map = skeletons.get(index);
+  if (!map) {
+    map = new Map();
+    for (const known of index.vocabulary) {
+      const key = skeleton(known);
+      const list = map.get(key);
+      if (list) list.push(known); else map.set(key, [known]);
+    }
+    skeletons.set(index, map);
+  }
+  const key = skeleton(word);
+  return key.length > 1 ? map.get(key) ?? [] : [];
+}
+
+/** Typed words in the Mushaf's spelling. A word the Mushaf has as typed, or that may still be unfinished, is left alone. */
+function typedTokens(index: QuranSearchIndex, tokens: string[], openLast: boolean): string[] {
+  const known = (word: string, last: boolean) =>
+    index.inverted.has(word) || (last && openLast && index.vocabulary.some((entry) => entry.startsWith(word)));
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    // «يا أيها» و«ها أنتم» كلمة واحدة في رسم المصحف.
+    if (/^(و?يا|ها)$/.test(tokens[i]) && i + 1 < tokens.length && known(tokens[i] + tokens[i + 1], i + 2 === tokens.length)) {
+      out.push(tokens[i] + tokens[i + 1]);
+      i += 1;
+      continue;
+    }
+    const word = tokens[i];
+    if (known(word, i + 1 === tokens.length)) { out.push(word); continue; }
+    let best = word;
+    let bestDistance = Infinity;
+    for (const candidate of sameSkeleton(index, word)) {
+      const distance = charDistance(word, candidate);
+      const often = index.inverted.get(candidate)!.length;
+      if (distance < bestDistance || (distance === bestDistance && often > index.inverted.get(best)!.length)) { best = candidate; bestDistance = distance; }
+    }
+    out.push(best);
+  }
+  return out;
 }
 
 export function searchQuran(index: QuranSearchIndex, query: string, options: SearchOptions = {}): QuranSearchResult[] {
-  const q = queryTokens(query).slice(0, 24);
+  const heard = queryTokens(query).slice(0, 24);
+  const q = options.typed ? typedTokens(index, heard, !!options.openLast) : heard;
   if (!q.length) return [];
   const limit = options.limit ?? 8;
   const minScore = options.minScore ?? (q.length === 1 ? 0.6 : 0.55);

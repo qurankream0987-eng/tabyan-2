@@ -74,8 +74,9 @@ export function resolveMixes(value: string, vars: Record<string, string>): strin
 /**
  * Safari before 16.2 (iOS 15) does not know color-mix() and drops the whole declaration: the
  * mushaf lost its panels, borders and marks there. After each rule that mixes colours of the
- * reader, whose values are the same in every theme, the same rule follows for those browsers
- * alone, with the mix worked out. A mix of a colour that changes with the theme is left as it was.
+ * reader, the same rule follows for those browsers
+ * alone, with the mix worked out, and after it the night's where the reader's night colours
+ * (.dark .tby-reader) give another. A mix of a colour that changes with the theme is left as it was.
  */
 export function colorMixFallback(brand: Record<string, string>): PostcssPlugin {
   return {
@@ -87,6 +88,10 @@ export function colorMixFallback(brand: Record<string, string>): PostcssPlugin {
         // Only what the reader always has: not what a screen width or another state changes.
         if (rule.parent?.type === "atrule" && (rule.parent as { name?: string }).name !== "layer") return;
         rule.walkDecls(/^--/, (decl) => { vars[decl.prop] = decl.value; });
+      });
+      const night: Record<string, string> = { ...vars };
+      root.walkRules((rule) => {
+        if (rule.selectors.every((selector) => selector === ".dark .tby-reader")) rule.walkDecls(/^--/, (decl) => { night[decl.prop] = decl.value; });
       });
       const rules: Rule[] = [];
       root.walkRules((rule) => { if (rule.nodes?.some((node) => node.type === "decl" && node.value.includes("color-mix("))) rules.push(rule); });
@@ -110,6 +115,17 @@ export function colorMixFallback(brand: Record<string, string>): PostcssPlugin {
         twin.append(known);
         const guard = new AtRule({ name: "supports", params: "not (color: color-mix(in srgb, red, red))" });
         guard.append(twin);
+        const dark = rule.nodes.flatMap((node) => {
+          if (node.type !== "decl" || !node.value.includes("color-mix(")) return [];
+          const value = resolveMixes(node.value, night);
+          return value && value !== resolveMixes(node.value, vars) ? [node.clone({ value })] : [];
+        });
+        if (dark.length) {
+          // :where adds no weight, so a state's own rule still wins as it does by day.
+          const nightTwin = rule.clone({ nodes: [], selectors: rule.selectors.map((selector) => `:where(.dark) ${selector}`) });
+          nightTwin.append(dark);
+          guard.append(nightTwin);
+        }
         rule.after(guard);
       }
     },

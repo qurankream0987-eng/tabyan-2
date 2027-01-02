@@ -25,6 +25,8 @@ export interface SessionReport {
   /** Places doubted and not written: neither mistakes nor right. */
   unsure: number;
   peeks: number;
+  /** The surahs read, in order; the session itself only knows where it started. */
+  surahs?: number[];
 }
 
 /** Each ayah's mistakes as the report has them, so that the history never says more. */

@@ -24,6 +24,14 @@ describe("colours on browsers without color-mix()", () => {
   });
 });
 
+describe("the night's colours on those browsers", () => {
+  it("follow the day's where they differ, with no more weight", () => {
+    const css = run(".tby-reader { --ink: #000; }\n.dark .tby-reader { --ink: #fff; }\n.a { color: color-mix(in srgb, var(--ink) 50%, transparent); }\n.b { color: color-mix(in srgb, var(--gold) 50%, transparent); }");
+    expect(css).toMatch(/\.a \{ color: rgba\(0, 0, 0, 0\.5\); ?\}\s*:where\(\.dark\) \.a \{ color: rgba\(255, 255, 255, 0\.5\)/);
+    expect(css).not.toContain(":where(.dark) .b");
+  });
+});
+
 describe("the word being said", () => {
   it("is moved from outside only where the browser cannot move it", () => {
     expect(getSayingStyle(0.5, false, false, false, true).backgroundImage).not.toContain("-now");

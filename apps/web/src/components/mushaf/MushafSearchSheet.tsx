@@ -137,7 +137,7 @@ export default function MushafSearchSheet({ onNavigate, onClose, onFollowFrom, v
       loadQuranSearchIndex()
         .then((index) => {
           if (cancelled) return;
-          setTextResults(searchQuran(index, q, { limit: 10, openLast: true }));
+          setTextResults(searchQuran(index, q, { limit: 10, openLast: true, typed: true }));
           setTextState("ready");
         })
         .catch(() => { if (!cancelled) setTextState("error"); });
