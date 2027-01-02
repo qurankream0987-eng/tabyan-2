@@ -102,6 +102,14 @@ describe("recitation mistakes", () => {
     expect(start(...ayahWords(1, 2), ...ayahWords(1, 3).slice(0, 1)).feed(ayahWords(1, 2)[0], "e", true, [0.95], { wordLeaps: [1] }).stopped).toBe(false);
   });
 
+  it("the word due read right is taken also when another surah begins in the same transcript", () => {
+    const matcher = new NativeQuranLiveMatcher(range(1, 2, 7));
+    for (const word of [...ayahWords(1, 2), ...ayahWords(1, 3), ...ayahWords(1, 4).slice(0, 2)]) matcher.feed(word, `t${Math.random()}`, true, [0.95]);
+    const [first, second] = ayahWords(67, 1);
+    expect(matcher.feed(`${ayahWords(1, 4)[2]} ${first}`, "u", true, [0.95, 1]).changedWordStates).toContainEqual({ key: "1:4:3", state: "CORRECT" });
+    expect(matcher.feed(second, "v", true, [1]).stopped).toBe(false);
+  });
+
   it("an ayah from elsewhere read in place of the expected one stops the reader there", () => {
     const foreign = ayah(2, 255).split(" ").slice(0, 10).join(" ");
     const { flagged, summary } = recite(range(67, 1, 6), [ayah(67, 1), foreign, ayah(67, 3), ayah(67, 4), ayah(67, 5)]);

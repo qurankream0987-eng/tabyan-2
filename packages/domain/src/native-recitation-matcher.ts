@@ -380,7 +380,14 @@ export class NativeQuranLiveMatcher<W extends CanonicalQuranWord = CanonicalQura
       }
       if (this.skeletonAt(due) === said) { due += 1; continue; }
       const places = this.placesBehind(said, due);
-      if (!places.length) break;
+      if (!places.length) {
+        // The words due were read right, whatever one word comes with them; more words are judged together.
+        if (at + 1 === all.length) {
+          take(from, at, false);
+          from = at;
+        }
+        break;
+      }
       if (at + 1 === all.length) {
         take(from, at, false);
         // The words before it may have stopped him, or not have been taken yet: then it is judged with them.
