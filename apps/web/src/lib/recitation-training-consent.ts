@@ -31,3 +31,18 @@ export async function askTrainingConsentIfNeeded(): Promise<void> {
   const consented = await new Promise<boolean>((resolve) => ask(resolve));
   await trpcClient.student.setRecitationTrainingConsent.mutate({ consented }).catch(() => undefined);
 }
+
+/**
+ * What the session's settings say about the reader's voice. The server keeps an assignment for the
+ * teacher, and any recitation of one who agreed to training; `consented` is null while not known.
+ */
+export function keptAudioNote({ assignment, consented }: { assignment: boolean; consented: boolean | null }): string {
+  const training = "لتحسين دقة التعرّف على التلاوة";
+  if (assignment) {
+    return consented
+      ? `يُحفظ صوت هذا التسميع ليستمع له معلمك، و${training} كما وافقت.`
+      : "يُحفظ صوت هذا التسميع ليستمع له معلمك.";
+  }
+  if (consented === null) return `لا يُحفظ صوت تسميعك إلا إن وافقت على حفظه ${training}.`;
+  return consented ? `يُحفظ صوت تسميعك ${training} فقط، كما وافقت.` : "لا يُحفظ صوت تسميعك.";
+}

@@ -83,6 +83,7 @@ import {
 import AssignmentSubmissionNotice, { type AssignmentSubmission } from "./AssignmentSubmissionNotice";
 import { trpc } from "@/providers/trpc";
 import { authStore } from "@/lib/auth";
+import { keptAudioNote } from "@/lib/recitation-training-consent";
 import { ensureReciter, useMushafSignIn } from "@/lib/mushaf-only";
 import type { WordFeedbackState } from "@/lib/mushaf/word-presentation";
 import { doubtedWordKeys, withDoubts } from "@/lib/recitation-ai/doubtedWords";
@@ -1645,6 +1646,15 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
         ? "استجابة التفريغ متأخرة أثناء الكلام؛ قد يكون الاتصال ضعيفًا"
         : null;
 
+  const trainingConsent = trpc.student.recitationTrainingConsent.useQuery(undefined, {
+    enabled: showSessionSettings && !authStore.isGuest,
+    staleTime: 0,
+  });
+  const audioNote = keptAudioNote({
+    assignment: rec.mode === "educational" && !!assignment,
+    consented: authStore.isGuest ? false : trainingConsent.isFetching ? null : trainingConsent.data?.consented ?? null,
+  });
+
   const pauseRecitationWithCue = useCallback(async () => {
     if (await rec.pause()) void cuePlayerRef.current?.playCue("pause");
   }, [rec.pause]);
@@ -2499,9 +2509,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
             onChange: setTashkeelMode,
           }] : [])]}
           footerNote={followMode
-            ? "متابعة قارئ: يتبع تبيان AI موضع التلاوة فقط ولا يقيّم أي خطأ. لا يُحفظ أي تسجيل صوتي."
+            ? `متابعة قارئ: يتبع تبيان AI موضع التلاوة فقط ولا يقيّم أي خطأ. ${audioNote}`
             : aiCanaryAvailable
-            ? "لا يُحفظ أي تسجيل صوتي. تبيان AI يقارن ما يسمعه بنص المصحف الكنسي فقط، وقد يخطئ أحياناً؛ يمكنك تصنيف أي تعليم بأنه «ليس خطأ»."
+            ? `${audioNote} تبيان AI يقارن ما يسمعه بنص المصحف الكنسي فقط، وقد يخطئ أحياناً؛ يمكنك تصنيف أي تعليم بأنه «ليس خطأ».`
             : null}
         />
       )}
