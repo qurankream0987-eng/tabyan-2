@@ -1650,6 +1650,9 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
     enabled: showSessionSettings && !authStore.isGuest,
     staleTime: 0,
   });
+  const stopKeepingAudio = trpc.student.setRecitationTrainingConsent.useMutation({
+    onSuccess: () => trpcUtils.student.recitationTrainingConsent.setData(undefined, { decided: true, consented: false }),
+  });
   const audioNote = keptAudioNote({
     assignment: rec.mode === "educational" && !!assignment,
     consented: authStore.isGuest ? false : trainingConsent.isFetching ? null : trainingConsent.data?.consented ?? null,
@@ -2465,6 +2468,10 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
           busy={rec.busy}
           onClose={() => setShowSessionSettings(false)}
           onCancelSession={cancelRecitationWithAi}
+          keptAudio={!authStore.isGuest && (trainingConsent.data?.consented || stopKeepingAudio.isSuccess) ? {
+            state: trainingConsent.data?.consented === false ? "stopped" : stopKeepingAudio.isPending ? "stopping" : stopKeepingAudio.isError ? "failed" : "kept",
+            onStop: () => stopKeepingAudio.mutate({ consented: false }),
+          } : undefined}
           toggles={[{
             key: "feedback-sounds",
             label: "أصوات التنبيه أثناء التسميع",
