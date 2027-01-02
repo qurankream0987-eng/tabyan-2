@@ -27,6 +27,9 @@ const assetDirs = [
   // QCF v1 (1405 print), the set the site and the app load.
   "mushaf/v1/fonts", "mushaf/v1/fonts-android", "mushaf/v1/quran-words",
 ];
+// Built from the word files after they are fetched (Dockerfile), so never stored: the site
+// serves the new one, and a stored checksum of an older one would stop the next build.
+const builtFiles = new Set(["mushaf/quran-words/search-index.json"]);
 const keyPrefix = "build-assets/web/";
 const manifestPath = path.join(root, "tools/scripts/build-assets.manifest.json");
 
@@ -68,7 +71,8 @@ async function upload() {
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const relative = path.relative(publicDir, path.join(entry.parentPath, entry.name));
-      files.push(relative.split(path.sep).join("/"));
+      const file = relative.split(path.sep).join("/");
+      if (!builtFiles.has(file)) files.push(file);
     }
   }
   files.sort();

@@ -9067,11 +9067,6 @@
    "sha256": "392d36348f55c11ba71360624a89a55e878a9094426b2e3b3169dcd8b398a283"
   },
   {
-   "path": "mushaf/quran-words/search-index.json",
-   "size": 845683,
-   "sha256": "1dfb8fd1076818f628f5c22c31793038d6a5eef203292f2cad32b14c493ba538"
-  },
-  {
    "path": "mushaf/v1/fonts-android/p1.ttf",
    "size": 27236,
    "sha256": "6547438f2ecf438ab416f96221b04b9ea036b0605328be20e579677f5054b96a"
