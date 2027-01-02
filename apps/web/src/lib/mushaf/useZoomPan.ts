@@ -7,6 +7,7 @@
  * التحديثات أثناء الإيماءة تمر عبر requestAnimationFrame حتى لا يعاد تصيير React 60+ مرة/ثانية بشكل متضخم.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { PageTurnGesture } from "./usePageTurn";
 
 export const MIN_ZOOM = 1;
 export const MAX_ZOOM = 3;
@@ -21,6 +22,8 @@ interface Options {
   /** dir: next = تقدّم في المصحف (سحب يسار→يمين)، prev = رجوع */
   onSwipe: (dir: "next" | "prev") => void;
   onTap: () => void;
+  /** ورقة تنثني مع الإصبع؛ إن لم يمكن ذلك تنزاح الصفحة قليلاً كما كانت. */
+  turn?: React.RefObject<PageTurnGesture>;
 }
 
 export interface ZoomPanState {
@@ -32,7 +35,7 @@ export interface ZoomPanState {
   interacting: boolean;
 }
 
-export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
+export function useZoomPan({ containerRef, onSwipe, onTap, turn }: Options) {
   const [state, setState] = useState<ZoomPanState>({ zoom: 1, x: 0, y: 0, dragX: 0, interacting: false });
   /**
    * ref هو «أحدث حالة مطلوبة» ومصدر الحقيقة الوحيد للإيماءات الجارية —
@@ -125,7 +128,16 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ dist: number; zoom: number } | null>(null);
   const pan = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null);
-  const swipe = useRef<{ startX: number; startY: number; horizontal: boolean | null } | null>(null);
+  const swipe = useRef<{
+    startX: number; startY: number; horizontal: boolean | null;
+    /** الاتجاه ما دامت ورقة تنثني مع الإصبع. */
+    turning?: "next" | "prev" | null;
+    lastX?: number; lastT?: number; speed?: number;
+  } | null>(null);
+  const dropLeaf = useCallback(() => {
+    if (swipe.current?.turning) turn?.current?.end(false);
+    swipe.current = null;
+  }, [turn]);
   const tap = useRef<{ x: number; y: number; t: number; moved: boolean } | null>(null);
   const lastTap = useRef(0);
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -151,7 +163,7 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
         const pts = [...pointers.current.values()];
         pinch.current = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), zoom: s.zoom };
         pan.current = null;
-        swipe.current = null;
+        dropLeaf();
         if (tap.current) tap.current.moved = true;
         commit({ ...s, dragX: 0, interacting: true });
         return;
@@ -168,7 +180,7 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
         swipe.current = { startX: e.clientX, startY: e.clientY, horizontal: null };
       }
     },
-    [commit]
+    [commit, dropLeaf]
   );
 
   const onPointerMove = useCallback(
@@ -201,14 +213,25 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
         const dy = e.clientY - swipe.current.startY;
         if (swipe.current.horizontal === null && (Math.abs(dx) > TAP_SLOP || Math.abs(dy) > TAP_SLOP)) {
           swipe.current.horizontal = Math.abs(dx) > Math.abs(dy);
+          if (swipe.current.horizontal) {
+            const dir = dx > 0 ? "next" : "prev";
+            if (turn?.current?.begin(dir, swipe.current.startX)) swipe.current.turning = dir;
+          }
         }
-        if (swipe.current.horizontal) {
+        if (swipe.current.turning) {
+          const sw = swipe.current;
+          const ms = e.timeStamp - (sw.lastT ?? e.timeStamp);
+          if (ms > 0) sw.speed = (e.clientX - (sw.lastX ?? e.clientX)) / ms;
+          sw.lastX = e.clientX;
+          sw.lastT = e.timeStamp;
+          turn?.current?.move(dx, e.clientY);
+        } else if (swipe.current.horizontal) {
           // إزاحة بصرية محدودة تعطي إحساس السحب دون قفزة
           commit({ ...s, dragX: Math.max(-110, Math.min(110, dx * 0.6)), interacting: true });
         }
       }
     },
-    [applyZoom, centerDelta, clampXY, commit]
+    [applyZoom, centerDelta, clampXY, commit, turn]
   );
 
   const onPointerEnd = useCallback(
@@ -216,7 +239,7 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
       if (!pointers.current.delete(e.pointerId)) return;
       if (e.type === "pointercancel") {
         tap.current = null;
-        swipe.current = null;
+        dropLeaf();
       }
       const s = ref.current;
 
@@ -235,6 +258,13 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
       if (sw) {
         swipe.current = null;
         const dx = e.clientX - sw.startX;
+        if (sw.turning) {
+          tap.current = null;
+          const sign = sw.turning === "next" ? 1 : -1;
+          // من أعاد الورقة بإصبعه قبل أن يتركها لا يريد قلبها.
+          turn?.current?.end(dx * sign > SWIPE_THRESHOLD && (sw.speed ?? 0) * sign > -0.3);
+          return;
+        }
         if (sw.horizontal && Math.abs(dx) > SWIPE_THRESHOLD && s.zoom === 1) {
           // كالمصحف الورقي: الورقة تُقلب من اليسار إلى اليمين (dx موجب) = الصفحة التالية
           commit({ ...s, dragX: 0, interacting: false });
@@ -262,7 +292,7 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
         }
       }
     },
-    [applyZoom, centerDelta, commit, onSwipe, onTap]
+    [applyZoom, centerDelta, commit, dropLeaf, onSwipe, onTap, turn]
   );
 
   // A long-press can open a sheet before release. Its backdrop receives pointerup
@@ -272,7 +302,7 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
       pointers.current.clear();
       pinch.current = null;
       pan.current = null;
-      swipe.current = null;
+      dropLeaf();
       tap.current = null;
       if (tapTimer.current) { clearTimeout(tapTimer.current); tapTimer.current = null; }
       commit({ ...ref.current, dragX: 0, interacting: false });
@@ -285,7 +315,7 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
       window.removeEventListener("pointercancel", onPointerEnd);
       window.removeEventListener("blur", blur);
     };
-  }, [onPointerEnd, commit]);
+  }, [onPointerEnd, commit, dropLeaf]);
 
   // عجلة الفأرة: Ctrl+عجلة تكبير حول المؤشر، وعجلة أفقية (لوحة لمس) تقليب — مستمع أصلي غير passive لمنع التمرير
   useEffect(() => {

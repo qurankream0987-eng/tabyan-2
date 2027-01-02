@@ -95,6 +95,15 @@
 .tby-page-in-next { animation: tby-page-in-next 170ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .tby-page-in-prev { animation: tby-page-in-prev 170ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 
+/* ── ورقة تنثني مع الإصبع ─────────────────────────────────────────── */
+.tby-leaf-stack { position: relative; isolation: isolate; }
+.tby-leaf-stack > * { position: relative; z-index: 1; }
+.tby-leaf-stack > .tby-leaf-beside,
+.tby-leaf-stack > .tby-leaf-fold { position: absolute; top: 0; left: 0; overflow: hidden; pointer-events: none; }
+.tby-leaf-stack > .tby-leaf-beside[data-dir="next"] { z-index: 0; }
+.tby-leaf-stack > .tby-leaf-beside[data-dir="prev"] { z-index: 2; }
+.tby-leaf-stack > .tby-leaf-fold { z-index: 3; }
+
 /* ── الشريط العلوي ───────────────────────────────────────────────── */
 .tby-topbar {
   background: linear-gradient(

@@ -26,6 +26,7 @@ import { getGeneralRecitationFollowTarget } from "@/lib/mushaf/recitationPageFol
 import { toArabicDigits } from "@/lib/mushaf/format";
 import { createFrameScheduler } from "@/lib/mushaf/frame-scheduler";
 import { ensurePageFont, retainPageFonts } from "@/lib/mushaf/fonts";
+import { usePageTurn } from "@/lib/mushaf/usePageTurn";
 import { MistakeShaker, type MistakeShake } from "@/lib/mushaf/mistake-shake";
 import { useZoomPan } from "@/lib/mushaf/useZoomPan";
 import { useAudioPlayer, loadLastListen } from "@/lib/mushaf/useAudioPlayer";
@@ -560,8 +561,26 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
 
   // ── Zoom/Pan/Swipe ────────────────────────────────────────────────────────
   // onSwipe و onTap يقرآن activeSheetRef مباشرةً — لا swipe/tap عند sheet مفتوح
+  const fit = computeMushafPageFit(size.w, size.h);
+  const pageW = fit.w;
+  const pageH = fit.h;
+  const turn = usePageTurn({
+    page: data && data.p === page && status === "ok" ? page : null,
+    target: (dir) => {
+      const to = dir === "next" ? page + 1 : page - 1;
+      return chromePinnedRef.current || testActiveRef.current || to < 1 || to > TOTAL_PAGES ? null : to;
+    },
+    onTurned: (to) => {
+      go(to);
+      navDir.current = null; // الورقة انقلبت بالفعل؛ لا حركة دخول فوقها
+    },
+    width: pageW,
+    height: pageH,
+    scroller: containerRef,
+  });
   const zoomPan = useZoomPan({
     containerRef,
+    turn: turn.gesture,
     onSwipe: (dir) => {
       if (chromePinnedRef.current) return; // modal open — no navigation behind it
       if (testActiveRef.current) return;  // الاختبار يحدد الصفحة؛ السحب قد يكشف الإجابة
@@ -731,9 +750,6 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   const retry = useCallback(() => startLoad(page), [page, startLoad]);
 
   // Fit the measured viewport, never the content stage (which can grow).
-  const fit = computeMushafPageFit(size.w, size.h);
-  const pageW = fit.w;
-  const pageH = fit.h;
   const numberBelow = fit.numberBelow;
   const pageReady = status === "ok" && data !== null && data.p === page;
   // A mixed page has more than one real Surah (e.g. 554: Al-Jumu'ah + Al-Munafiqun).
@@ -2218,6 +2234,15 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
   // إخفاء الآيات أثناء الجلسة لا يعمل إلا مع الكشف الحي بتبيان AI؛ دونه نُخفي الزر بدل تزييفه.
   const hideAyatAvailable = !reciteSession || (aiCanaryAvailable && !followMode && rec.mode === "general");
 
+  // الصفحة التي تظهر تحت الورقة المنثنية: بإخفاء الجلسة نفسه، فلا ينكشف منها ما لم يُقرأ.
+  const besideData = turn.leaf?.data ?? null;
+  const besidePageProps = useMemo(
+    () => recitationPageProps && besideData && rec.mode === "general"
+      ? { ...recitationPageProps, rangeKeys: new Set(besideData.v.map((verse) => verse.k)) }
+      : recitationPageProps,
+    [recitationPageProps, besideData, rec.mode],
+  );
+
   const testRevealed = testRuntime
     ? testRevealMap(
       testRuntime,
@@ -2267,9 +2292,11 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
                 transition: zoomPan.interacting ? "none" : "transform 160ms ease-out",
               }}
             >
+              <div className="tby-leaf-stack">
               {pageReady ? (
                 <div
                   key={data.p}
+                  ref={turn.currentRef}
                   className={
                     navDir.current === "next"
                       ? "tby-page-in-next"
@@ -2315,6 +2342,32 @@ export default function MushafReader({ page, accountId, onClose, onNavigate, boo
                   )}
                 </div>
               )}
+              {turn.leaf && (
+                <div className="tby-leaf-beside" data-dir={turn.leaf.dir} style={{ width: pageW, height: pageH }} aria-hidden="true">
+                  <div ref={turn.besideRef} className="tby-mushaf-paper" style={{ width: pageW, height: pageH }}>
+                    {turn.leaf.data && (
+                      <div style={{ transform: turn.leaf.scrollTop ? `translateY(${turn.leaf.scrollTop}px)` : undefined }}>
+                        <MushafPage
+                          data={turn.leaf.data}
+                          width={pageW}
+                          height={pageH}
+                          recitation={besidePageProps}
+                          globalHideMode={effectiveGlobalHideMode}
+                          revealedGlobalWords={
+                            globalHideMode === "progressive_reveal" && !sessionActive
+                              ? revealedGlobalWords
+                              : undefined
+                          }
+                          audioVerseKey={audioVerseKey}
+                          numberBelow={numberBelow}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+              {turn.leaf && <canvas ref={turn.canvasRef} className="tby-leaf-fold" style={{ width: pageW, height: pageH }} aria-hidden="true" />}
+              </div>
             </div>
           )}
         </div>
