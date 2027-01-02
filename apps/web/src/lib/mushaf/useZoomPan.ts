@@ -2,7 +2,7 @@
  * إيماءات قارئ المصحف — آلة حالة واحدة تمنع تداخل الإيماءات:
  * - pinch (إصبعان) = تكبير فقط، ويلغي أي سحب/تقليب جارٍ
  * - zoom > 100%: السحب = تحريك (pan) محدود بحدود الصفحة — لا يقلب الصفحة أبداً
- * - zoom = 100%: السحب الأفقي = تقليب (يمين→يسار = الصفحة التالية، مصحف عربي RTL)
+ * - zoom = 100%: السحب الأفقي = تقليب كالمصحف الورقي (يسار→يمين = الصفحة التالية)
  * - نقرة = إظهار/إخفاء الأدوات · نقرة مزدوجة = تكبير ×2 / إعادة · Ctrl+عجلة = تكبير (سطح المكتب)
  * التحديثات أثناء الإيماءة تمر عبر requestAnimationFrame حتى لا يعاد تصيير React 60+ مرة/ثانية بشكل متضخم.
  */
@@ -18,7 +18,7 @@ const WHEEL_FLIP_COOLDOWN = 500;
 
 interface Options {
   containerRef: React.RefObject<HTMLDivElement | null>;
-  /** dir: next = تقدّم في المصحف (سحب يمين→يسار)، prev = رجوع */
+  /** dir: next = تقدّم في المصحف (سحب يسار→يمين)، prev = رجوع */
   onSwipe: (dir: "next" | "prev") => void;
   onTap: () => void;
 }
@@ -236,9 +236,9 @@ export function useZoomPan({ containerRef, onSwipe, onTap }: Options) {
         swipe.current = null;
         const dx = e.clientX - sw.startX;
         if (sw.horizontal && Math.abs(dx) > SWIPE_THRESHOLD && s.zoom === 1) {
-          // مصحف عربي: السحب يمين→يسار (dx سالب) = الصفحة التالية
+          // كالمصحف الورقي: الورقة تُقلب من اليسار إلى اليمين (dx موجب) = الصفحة التالية
           commit({ ...s, dragX: 0, interacting: false });
-          onSwipe(dx < 0 ? "next" : "prev");
+          onSwipe(dx > 0 ? "next" : "prev");
           return;
         }
       }
